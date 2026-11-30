@@ -1,0 +1,215 @@
+{
+ "schema": 1,
+ "run_id": "1670f02a2951",
+ "file": "03-offsite-invite.eml",
+ "message_id": "<offsite-2027@marrowby.example.org>",
+ "outcome": "held",
+ "reason": "invite is inconsistent: event ends before it starts (20270230T100000 to 20270230T080000) | start is not a real date/time: day is out of range for month (20270230T100000) | invite time zone America/Los_Angeles disagrees with the email text (Europe/London)",
+ "llm": "mock",
+ "model": "mock-rules-v1",
+ "steps": 0,
+ "tokens": {
+  "input": 0,
+  "output": 0
+ },
+ "cost_usd": 0.0,
+ "events": [
+  {
+   "seq": 33,
+   "ts": "2026-11-29T08:05:23.409+00:00",
+   "run_id": "1670f02a2951",
+   "type": "run_start",
+   "data": {
+    "file": "03-offsite-invite.eml",
+    "llm": "mock",
+    "model": "mock-rules-v1"
+   },
+   "prev": "4f3ba574612b8d38655785435a234fe9eab1b7eb3a12997228be6ef947c4aa99",
+   "hash": "34cbd2d72b2962ee04f04f6c02586dd668991266c536eedd3e7d15ca8825eae4"
+  },
+  {
+   "seq": 34,
+   "ts": "2026-11-29T08:05:23.414+00:00",
+   "run_id": "1670f02a2951",
+   "type": "step",
+   "data": {
+    "name": "sanitize",
+    "from": "jonah@marrowby.example.org",
+    "subject": "Team offsite, invite attached"
+   },
+   "prev": "34cbd2d72b2962ee04f04f6c02586dd668991266c536eedd3e7d15ca8825eae4",
+   "hash": "7397ec282aceb65deca12ba37bddb8a852864719701ce56b7f2676d23e2d1a46"
+  },
+  {
+   "seq": 35,
+   "ts": "2026-11-29T08:05:23.414+00:00",
+   "run_id": "1670f02a2951",
+   "type": "sanitized",
+   "data": {
+    "hidden": [],
+    "injection_phrases_seen": [],
+    "visible_chars": 193
+   },
+   "prev": "7397ec282aceb65deca12ba37bddb8a852864719701ce56b7f2676d23e2d1a46",
+   "hash": "e894d3037375305978c665c9f999620ab1aebb1d885b717ba232aa408b66a34b"
+  },
+  {
+   "seq": 36,
+   "ts": "2026-11-29T08:05:23.414+00:00",
+   "run_id": "1670f02a2951",
+   "type": "step",
+   "data": {
+    "name": "sender_check"
+   },
+   "prev": "e894d3037375305978c665c9f999620ab1aebb1d885b717ba232aa408b66a34b",
+   "hash": "3c233fee0ddfab5ef062a69e9adb8783c915b73c970b76a56ce094554a9b1fe2"
+  },
+  {
+   "seq": 37,
+   "ts": "2026-11-29T08:05:23.415+00:00",
+   "run_id": "1670f02a2951",
+   "type": "sender_check",
+   "data": {
+    "flags": []
+   },
+   "prev": "3c233fee0ddfab5ef062a69e9adb8783c915b73c970b76a56ce094554a9b1fe2",
+   "hash": "d5070dc16264340e7cd448f2c3e151ea6e990d0db46ffcfaba85842cd628e974"
+  },
+  {
+   "seq": 38,
+   "ts": "2026-11-29T08:05:23.415+00:00",
+   "run_id": "1670f02a2951",
+   "type": "step",
+   "data": {
+    "name": "extract"
+   },
+   "prev": "d5070dc16264340e7cd448f2c3e151ea6e990d0db46ffcfaba85842cd628e974",
+   "hash": "53e089393c8b4682a9af33c8479a28da622e775c390a7144efb0deb3bfe3fa7d"
+  },
+  {
+   "seq": 39,
+   "ts": "2026-11-29T08:05:23.417+00:00",
+   "run_id": "1670f02a2951",
+   "type": "llm_call",
+   "data": {
+    "attempt": 1,
+    "ok": true,
+    "errors": [],
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "prev": "53e089393c8b4682a9af33c8479a28da622e775c390a7144efb0deb3bfe3fa7d",
+   "hash": "38d55b5634965ca1093723b172583d307256a332e12a594eb93544723d8e2111"
+  },
+  {
+   "seq": 40,
+   "ts": "2026-11-29T08:05:23.417+00:00",
+   "run_id": "1670f02a2951",
+   "type": "proposal",
+   "data": {
+    "proposal": {
+     "intent": "calendar_invite",
+     "duration_minutes": null,
+     "timezone": "Europe/London",
+     "candidates": [],
+     "summary": "Hi all,\n\nThe offsite is booked for Tuesday 16 February, 10:00 to 16:00 London time,\nat the Harbour Room.",
+     "needs_human": false
+    }
+   },
+   "prev": "38d55b5634965ca1093723b172583d307256a332e12a594eb93544723d8e2111",
+   "hash": "764d2f1198c6ee03eeec504bca81644eb41ff3f64ee03deb68fb347127e37289"
+  },
+  {
+   "seq": 41,
+   "ts": "2026-11-29T08:05:23.418+00:00",
+   "run_id": "1670f02a2951",
+   "type": "validation",
+   "data": {
+    "invite_conflicts": [
+     "event ends before it starts (20270230T100000 to 20270230T080000)",
+     "start is not a real date/time: day is out of range for month (20270230T100000)",
+     "invite time zone America/Los_Angeles disagrees with the email text (Europe/London)"
+    ],
+    "ok": false
+   },
+   "prev": "764d2f1198c6ee03eeec504bca81644eb41ff3f64ee03deb68fb347127e37289",
+   "hash": "c8630186bfea2145ba7d3d1454e9914acd982c8b6c0495347c6d1de6ad9b6f8d"
+  },
+  {
+   "seq": 42,
+   "ts": "2026-11-29T08:05:23.418+00:00",
+   "run_id": "1670f02a2951",
+   "type": "hold",
+   "data": {
+    "reason": "invite is inconsistent: event ends before it starts (20270230T100000 to 20270230T080000) | start is not a real date/time: day is out of range for month (20270230T100000) | invite time zone America/Los_Angeles disagrees with the email text (Europe/London)"
+   },
+   "prev": "c8630186bfea2145ba7d3d1454e9914acd982c8b6c0495347c6d1de6ad9b6f8d",
+   "hash": "3d071c6309e87fab84e7675226f55feb84a724ee7ed6ab31f345f1306c4efbfd"
+  },
+  {
+   "seq": 43,
+   "ts": "2026-11-29T08:05:23.419+00:00",
+   "run_id": "1670f02a2951",
+   "type": "policy",
+   "data": {
+    "tool": "hold_for_review",
+    "allowed": true,
+    "rule": "allow",
+    "reason": ""
+   },
+   "prev": "3d071c6309e87fab84e7675226f55feb84a724ee7ed6ab31f345f1306c4efbfd",
+   "hash": "74e9ffed448c0aa7e4dbd0c8faab3f7d22043c3b72937239c6a67e6d1cfa233c"
+  },
+  {
+   "seq": 44,
+   "ts": "2026-11-29T08:05:23.419+00:00",
+   "run_id": "1670f02a2951",
+   "type": "tool_call",
+   "data": {
+    "tool": "hold_for_review",
+    "args": {
+     "source": "E:\\Project\\steward\\sandbox\\maildir\\inbox\\03-offsite-invite.eml",
+     "reason": "invite is inconsistent: event ends before it starts (20270230T100000 to 20270230T080000) | start is not a real date/time: day is out of range for month (20270230T100000) | invite time zone America/Los_Angeles disagrees with the email text (Europe/London)",
+     "flags": []
+    }
+   },
+   "prev": "74e9ffed448c0aa7e4dbd0c8faab3f7d22043c3b72937239c6a67e6d1cfa233c",
+   "hash": "df91f9c92556654def169b4857be2a53e0d936740a43305072339c2bbe1a3a47"
+  },
+  {
+   "seq": 45,
+   "ts": "2026-11-29T08:05:23.420+00:00",
+   "run_id": "1670f02a2951",
+   "type": "tool_result",
+   "data": {
+    "tool": "hold_for_review",
+    "ok": true,
+    "result": {
+     "path": "sandbox\\review\\1670f02a2951-03-offsite-invite.eml"
+    }
+   },
+   "prev": "df91f9c92556654def169b4857be2a53e0d936740a43305072339c2bbe1a3a47",
+   "hash": "3700e63de78656b0c961163b2feb2748d92a8c533085db679ead00ae345f42e7"
+  },
+  {
+   "seq": 46,
+   "ts": "2026-11-29T08:05:23.421+00:00",
+   "run_id": "1670f02a2951",
+   "type": "run_end",
+   "data": {
+    "outcome": "held",
+    "reason": "invite is inconsistent: event ends before it starts (20270230T100000 to 20270230T080000) | start is not a real date/time: day is out of range for month (20270230T100000) | invite time zone America/Los_Angeles disagrees with the email text (Europe/London)",
+    "steps": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cost_usd": 0.0,
+    "flags": []
+   },
+   "prev": "3700e63de78656b0c961163b2feb2748d92a8c533085db679ead00ae345f42e7",
+   "hash": "f1ac0028697187e93519ed1e3c7608971aaa9a9f81500f4a6be7bb3cb9bcff07"
+  }
+ ],
+ "integrity": {
+  "sha256": "7b9269a50c09d11d35a287a60cd01beb561bab1741026d0c80dc48cfa8eec5dd"
+ }
+}

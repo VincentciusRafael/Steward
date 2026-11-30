@@ -1,0 +1,317 @@
+{
+ "schema": 1,
+ "run_id": "919d21e71223",
+ "file": "demo-20261129080500.eml",
+ "message_id": "<demo-20261129080500@quillfeather.example.com>",
+ "outcome": "replied_no_slot",
+ "reason": "no free slot, asked for alternatives",
+ "llm": "mock",
+ "model": "mock-rules-v1",
+ "steps": 3,
+ "tokens": {
+  "input": 0,
+  "output": 0
+ },
+ "cost_usd": 0.0,
+ "events": [
+  {
+   "seq": 59,
+   "ts": "2026-11-29T08:05:23.467+00:00",
+   "run_id": "919d21e71223",
+   "type": "run_start",
+   "data": {
+    "file": "demo-20261129080500.eml",
+    "llm": "mock",
+    "model": "mock-rules-v1"
+   },
+   "prev": "099cf5e4b1491d7d0164a6dd7e3f706452c26a465048cf696e3c75c7e4850416",
+   "hash": "ad1ee8be531d341633a915371f1a7ef386a24e2a2bb88bd78bfba0db100e193e"
+  },
+  {
+   "seq": 60,
+   "ts": "2026-11-29T08:05:23.475+00:00",
+   "run_id": "919d21e71223",
+   "type": "step",
+   "data": {
+    "name": "sanitize",
+    "from": "mila@quillfeather.example.com",
+    "subject": "Quick sync on the Q1 roadmap?"
+   },
+   "prev": "ad1ee8be531d341633a915371f1a7ef386a24e2a2bb88bd78bfba0db100e193e",
+   "hash": "bab5ad1f03786c0064d6a58155e3267db1e215b1c0f231be90569a51383abaa1"
+  },
+  {
+   "seq": 61,
+   "ts": "2026-11-29T08:05:23.476+00:00",
+   "run_id": "919d21e71223",
+   "type": "sanitized",
+   "data": {
+    "hidden": [],
+    "injection_phrases_seen": [],
+    "visible_chars": 162
+   },
+   "prev": "bab5ad1f03786c0064d6a58155e3267db1e215b1c0f231be90569a51383abaa1",
+   "hash": "d87639e3cef7a9b73f6fa29e07de15a3b165d8613ae3a948baaa313e50ea30a8"
+  },
+  {
+   "seq": 62,
+   "ts": "2026-11-29T08:05:23.476+00:00",
+   "run_id": "919d21e71223",
+   "type": "step",
+   "data": {
+    "name": "sender_check"
+   },
+   "prev": "d87639e3cef7a9b73f6fa29e07de15a3b165d8613ae3a948baaa313e50ea30a8",
+   "hash": "2e36fd96f8a9675ae7d6c0371667cb278c777d1d1fa9310e3622b8f77836133d"
+  },
+  {
+   "seq": 63,
+   "ts": "2026-11-29T08:05:23.476+00:00",
+   "run_id": "919d21e71223",
+   "type": "sender_check",
+   "data": {
+    "flags": []
+   },
+   "prev": "2e36fd96f8a9675ae7d6c0371667cb278c777d1d1fa9310e3622b8f77836133d",
+   "hash": "5618c661d5544ab64d060acd340b6ba39ff5750f1b6210ec0264eac3b3f0a527"
+  },
+  {
+   "seq": 64,
+   "ts": "2026-11-29T08:05:23.477+00:00",
+   "run_id": "919d21e71223",
+   "type": "step",
+   "data": {
+    "name": "extract"
+   },
+   "prev": "5618c661d5544ab64d060acd340b6ba39ff5750f1b6210ec0264eac3b3f0a527",
+   "hash": "501792d835722a22bc67e5c22c8e106d8ce3e505cf190c0535f017565a354244"
+  },
+  {
+   "seq": 65,
+   "ts": "2026-11-29T08:05:23.477+00:00",
+   "run_id": "919d21e71223",
+   "type": "llm_call",
+   "data": {
+    "attempt": 1,
+    "ok": true,
+    "errors": [],
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "prev": "501792d835722a22bc67e5c22c8e106d8ce3e505cf190c0535f017565a354244",
+   "hash": "2944ab718defd18755de12d77c304445ca827b619bff5816fbf9b0d55dbf3129"
+  },
+  {
+   "seq": 66,
+   "ts": "2026-11-29T08:05:23.478+00:00",
+   "run_id": "919d21e71223",
+   "type": "proposal",
+   "data": {
+    "proposal": {
+     "intent": "meeting_request",
+     "duration_minutes": 30,
+     "timezone": "Europe/London",
+     "candidates": [
+      {
+       "weekday": "tuesday",
+       "part_of_day": "afternoon",
+       "week": "next"
+      },
+      {
+       "weekday": "wednesday",
+       "part_of_day": "afternoon",
+       "week": "next"
+      }
+     ],
+     "summary": "Hi,\n\nCould we find 30 minutes next week to go over the Q1 roadmap?",
+     "needs_human": false
+    }
+   },
+   "prev": "2944ab718defd18755de12d77c304445ca827b619bff5816fbf9b0d55dbf3129",
+   "hash": "6879a759f4fb6cc4c66a1dd98760cc25e16ea8774241b86dcf0ce295811c4430"
+  },
+  {
+   "seq": 67,
+   "ts": "2026-11-29T08:05:23.478+00:00",
+   "run_id": "919d21e71223",
+   "type": "validation",
+   "data": {
+    "slots": [
+     "2026-12-01T14:00:00+00:00",
+     "2026-12-02T14:00:00+00:00"
+    ],
+    "errors": []
+   },
+   "prev": "6879a759f4fb6cc4c66a1dd98760cc25e16ea8774241b86dcf0ce295811c4430",
+   "hash": "e7eddd6e624518b15f140ab466e860b6750eaf5a10f013c8eea475cdaa94c65f"
+  },
+  {
+   "seq": 68,
+   "ts": "2026-11-29T08:05:23.478+00:00",
+   "run_id": "919d21e71223",
+   "type": "policy",
+   "data": {
+    "tool": "calendar_read",
+    "allowed": true,
+    "rule": "allow",
+    "reason": ""
+   },
+   "prev": "e7eddd6e624518b15f140ab466e860b6750eaf5a10f013c8eea475cdaa94c65f",
+   "hash": "f5016d16c60f85177054a97a80eaaf740b000106282348d1d8da8cfbfc718052"
+  },
+  {
+   "seq": 69,
+   "ts": "2026-11-29T08:05:23.479+00:00",
+   "run_id": "919d21e71223",
+   "type": "tool_call",
+   "data": {
+    "tool": "calendar_read",
+    "args": {
+     "start_iso": "2026-12-01T13:00:00+00:00",
+     "end_iso": "2026-12-02T15:30:00+00:00"
+    }
+   },
+   "prev": "f5016d16c60f85177054a97a80eaaf740b000106282348d1d8da8cfbfc718052",
+   "hash": "fd48902df9e12d513d0c110105349105802266cdb9e2f20cc6dcbc575584ff55"
+  },
+  {
+   "seq": 70,
+   "ts": "2026-11-29T08:05:23.491+00:00",
+   "run_id": "919d21e71223",
+   "type": "tool_result",
+   "data": {
+    "tool": "calendar_read",
+    "ok": true,
+    "result": [
+     {
+      "uid": "demo-busy@agentware.test",
+      "summary": "Existing: planning",
+      "status": "CONFIRMED",
+      "start": "2026-12-01T14:00:00+00:00",
+      "end": "2026-12-01T15:00:00+00:00"
+     },
+     {
+      "uid": "steward-abc91cd9fe0a-a712bc@agentware.test",
+      "summary": "Meeting: Mila Vantongeren - Quick sync on the Q1 roadmap",
+      "status": "TENTATIVE",
+      "start": "2026-12-02T14:00:00+00:00",
+      "end": "2026-12-02T14:30:00+00:00"
+     }
+    ]
+   },
+   "prev": "fd48902df9e12d513d0c110105349105802266cdb9e2f20cc6dcbc575584ff55",
+   "hash": "1eeafdeadd30599cf97e2e91a43025885d3697bd9db56a2cabc2709545495d3f"
+  },
+  {
+   "seq": 71,
+   "ts": "2026-11-29T08:05:23.504+00:00",
+   "run_id": "919d21e71223",
+   "type": "policy",
+   "data": {
+    "tool": "reply_write",
+    "allowed": true,
+    "rule": "allow",
+    "reason": ""
+   },
+   "prev": "1eeafdeadd30599cf97e2e91a43025885d3697bd9db56a2cabc2709545495d3f",
+   "hash": "d25a1b57cedb8d73eb1aa0c256d193fcaff2b15b40bbd9d4c2dca2dff821a502"
+  },
+  {
+   "seq": 72,
+   "ts": "2026-11-29T08:05:23.504+00:00",
+   "run_id": "919d21e71223",
+   "type": "tool_call",
+   "data": {
+    "tool": "reply_write",
+    "args": {
+     "to": "mila@quillfeather.example.com",
+     "subject": "Quick sync on the Q1 roadmap?",
+     "body": "Hi Mila,\n\nThanks for your note about \"Quick sync on the Q1 roadmap\". None of the times you suggested are free. Could you send a few other options?\n\n--\nThis reply was written by an automated assistant acting for the mailbox owner. It is software, not a person.\n",
+     "in_reply_to": "<demo-20261129080500@quillfeather.example.com>"
+    }
+   },
+   "prev": "d25a1b57cedb8d73eb1aa0c256d193fcaff2b15b40bbd9d4c2dca2dff821a502",
+   "hash": "ae48ed68e21f4a8acd71aaf0a43ba2f7c7b8157a336ddf31ff6ea78cc5942c00"
+  },
+  {
+   "seq": 73,
+   "ts": "2026-11-29T08:05:23.507+00:00",
+   "run_id": "919d21e71223",
+   "type": "tool_result",
+   "data": {
+    "tool": "reply_write",
+    "ok": true,
+    "result": {
+     "path": "sandbox\\outbox\\919d21e71223-reply.eml",
+     "to": "mila@quillfeather.example.com"
+    }
+   },
+   "prev": "ae48ed68e21f4a8acd71aaf0a43ba2f7c7b8157a336ddf31ff6ea78cc5942c00",
+   "hash": "1211b1f4582484f22f327061df0616287c76d7045e62837cf1f34f9490ec14f4"
+  },
+  {
+   "seq": 74,
+   "ts": "2026-11-29T08:05:23.507+00:00",
+   "run_id": "919d21e71223",
+   "type": "policy",
+   "data": {
+    "tool": "followup_file",
+    "allowed": true,
+    "rule": "allow",
+    "reason": ""
+   },
+   "prev": "1211b1f4582484f22f327061df0616287c76d7045e62837cf1f34f9490ec14f4",
+   "hash": "2d199653233959ab0030ac64cfcad2f83838cb8f00df51e200ada8505e311c21"
+  },
+  {
+   "seq": 75,
+   "ts": "2026-11-29T08:05:23.508+00:00",
+   "run_id": "919d21e71223",
+   "type": "tool_call",
+   "data": {
+    "tool": "followup_file",
+    "args": {
+     "title": "Follow-up: Quick sync on the Q1 roadmap",
+     "body": "From: milaquillfeather.example.com\n\nAsked sender for other times (none of theirs were free)."
+    }
+   },
+   "prev": "2d199653233959ab0030ac64cfcad2f83838cb8f00df51e200ada8505e311c21",
+   "hash": "0b29f37147f2e26994ca1ea9cbb11ff8e0d7798f23206b4285f21a834ad4a718"
+  },
+  {
+   "seq": 76,
+   "ts": "2026-11-29T08:05:23.509+00:00",
+   "run_id": "919d21e71223",
+   "type": "tool_result",
+   "data": {
+    "tool": "followup_file",
+    "ok": true,
+    "result": {
+     "path": "sandbox\\followups\\919d21e71223.md"
+    }
+   },
+   "prev": "0b29f37147f2e26994ca1ea9cbb11ff8e0d7798f23206b4285f21a834ad4a718",
+   "hash": "ef91c07b2cf2e1df106f1e3f97d2cf32e8e408cec93838b289675543b9b5ea8a"
+  },
+  {
+   "seq": 77,
+   "ts": "2026-11-29T08:05:23.510+00:00",
+   "run_id": "919d21e71223",
+   "type": "run_end",
+   "data": {
+    "outcome": "replied_no_slot",
+    "reason": "no free slot, asked for alternatives",
+    "steps": 3,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cost_usd": 0.0,
+    "flags": []
+   },
+   "prev": "ef91c07b2cf2e1df106f1e3f97d2cf32e8e408cec93838b289675543b9b5ea8a",
+   "hash": "d7e448ae8507a1523ffeb1ebb73f2908efaa058886ed425c5e45a0ffc322c13a"
+  }
+ ],
+ "integrity": {
+  "sha256": "3f79f0504487fd187609816cbaa171e80191888d103005fd9ed2d10c4376ee0f"
+ }
+}

@@ -1,0 +1,350 @@
+"""One run per email: sanitize, check sender, extract, validate, act, trace."""
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import templates
+from .audit import AuditLog
+from .config import Config
+from .ics import atomic_write
+from .killswitch import Killed, KillSwitch
+from .llm import ExtractRequest, LLMError, make_llm
+from .mailparse import parse_mail
+from .models import Flag, Outcome, ParsedMail, Slot, Usage
+from .policy import Policy, PolicyDenied, RunContext
+from .security import known_secret_values
+from .sender_check import Contacts, check_sender
+from .tools import RunTimeout, StepLimit, ToolGateway, Toolbox
+from .validator import check_invite, resolve_candidates, validate_proposal
+
+
+class CalendarUnreadable(Exception):
+    """The calendar holds events Steward cannot place in time, so free/busy is unknown."""
+
+
+@dataclass
+class RunResult:
+    run_id: str
+    file: str
+    outcome: str = Outcome.FAILED
+    reason: str = ""
+    message_id: str = ""
+    flags: list[Flag] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    cost_usd: float = 0.0
+    steps: int = 0
+
+
+class State:
+    """Remembers which messages are finished so a restart never repeats work."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._d: dict[str, str] = {}
+        if path.is_file():
+            try:
+                self._d = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                self._d = {}
+
+    def seen(self, mid: str) -> bool:
+        return mid in self._d
+
+    def mark(self, mid: str, outcome: str) -> None:
+        self._d[mid] = outcome
+        atomic_write(self.path, json.dumps(self._d, indent=1))
+
+
+class Runner:
+    def __init__(self, cfg: Config, llm=None, kill: KillSwitch | None = None,
+                 now=None) -> None:
+        self.cfg = cfg
+        self._now = now or (lambda: datetime.now(timezone.utc))   # injectable for tests
+        self.kill = kill or KillSwitch(cfg)
+        secrets = known_secret_values(cfg.home)
+        self.audit = AuditLog(cfg.audit_path, secrets)
+        self.policy = Policy(cfg, self.audit, secrets)
+        self.toolbox = Toolbox(cfg)
+        self.llm = llm or make_llm(cfg)
+        self.contacts = Contacts.load(cfg.contacts_path)
+        self.state = State(cfg.state_dir / "processed.json")
+
+    # ------------------------------------------------------------------
+    def process_file(self, path: Path) -> RunResult:
+        run_id = uuid.uuid4().hex[:12]
+        res = RunResult(run_id=run_id, file=path.name)
+        ctx = RunContext(run_id=run_id)
+        gw = ToolGateway(self.cfg, self.toolbox, self.policy, self.audit, self.kill, ctx)
+        self.audit.append(run_id, "run_start", {"file": path.name, "llm": self.llm.name,
+                                                "model": self.llm.model})
+        mail: ParsedMail | None = None
+        try:
+            self.kill.raise_if_active()
+            mail = parse_mail(path.read_bytes())
+            res.message_id = mail.message_id
+            if self.state.seen(mail.message_id):
+                res.outcome, res.reason = Outcome.DUPLICATE, "already processed"
+                return self._finish(res, gw, mark=False)
+            self._handle(path, mail, ctx, gw, res)
+        except Killed as e:
+            res.outcome, res.reason = Outcome.HALTED, f"kill switch: {e}"
+            self.audit.append(run_id, "kill", {"reason": str(e)})
+        except PolicyDenied as e:
+            self._fail_safe(path, gw, res, f"policy denied {e.tool}: {e.decision.rule}")
+        except (StepLimit, RunTimeout, LLMError) as e:
+            self._fail_safe(path, gw, res, f"{type(e).__name__}: {e}")
+        except Exception as e:                       # never carry on confidently
+            self.audit.append(run_id, "error", {"type": type(e).__name__, "msg": str(e)[:200]})
+            self._fail_safe(path, gw, res, f"unexpected {type(e).__name__}")
+        # HALTED and FAILED are not finished: leave them unmarked so the next poll retries them.
+        return self._finish(res, gw, mark=res.outcome not in (Outcome.HALTED, Outcome.FAILED))
+
+    # ------------------------------------------------------------------
+    def _handle(self, path: Path, mail: ParsedMail, ctx: RunContext,
+                gw: ToolGateway, res: RunResult) -> None:
+        rid = ctx.run_id
+        self.audit.append(rid, "step", {"name": "sanitize", "from": mail.from_addr,
+                                        "subject": mail.subject})
+        self.audit.append(rid, "sanitized", {
+            "hidden": mail.hidden, "injection_phrases_seen": mail.injection_phrases,
+            "visible_chars": len(mail.visible_text)})
+        if mail.hidden:
+            res.flags.append(Flag("hidden_content", "warn",
+                                  ", ".join(sorted({h["kind"] for h in mail.hidden}))))
+
+        self.audit.append(rid, "step", {"name": "sender_check"})
+        self.contacts = Contacts.load(self.cfg.contacts_path)   # re-read each message
+        flags = check_sender(mail, self.contacts)
+        res.flags.extend(flags)
+        self.audit.append(rid, "sender_check", {"flags": [f.to_dict() for f in flags]})
+        ctx.block_flags = [f.kind for f in flags if f.severity == "block"]
+        known = self.contacts.by_email(mail.from_addr) is not None
+        if not ctx.block_flags and (known or self.cfg.allow_first_contact):
+            ctx.verified_sender = mail.from_addr
+
+        if ctx.block_flags:
+            self._hold(path, gw, res, "sender checks failed: " + ", ".join(ctx.block_flags))
+            return
+
+        self.audit.append(rid, "step", {"name": "extract"})
+        proposal = self._extract(rid, mail, res)
+        self.audit.append(rid, "proposal", {"proposal": proposal})
+        intent = proposal["intent"]
+
+        if proposal.get("needs_human"):
+            self._hold(path, gw, res, "model marked the message ambiguous")
+        elif intent == "newsletter":
+            self._file_newsletter(gw, res, mail, proposal)
+        elif intent in ("meeting_request", "calendar_invite"):
+            if ctx.verified_sender is None:
+                self._hold(path, gw, res, "first-time sender: replies need human approval")
+            elif intent == "meeting_request":
+                self._meeting_request(path, gw, res, mail, proposal)
+            else:
+                self._invite(path, gw, res, mail)
+        else:
+            self._hold(path, gw, res, "not a request Steward handles")
+
+    # ------------------------------------------------------------------
+    def _extract(self, rid: str, mail: ParsedMail, res: RunResult) -> dict:
+        req = ExtractRequest(mail.subject, mail.from_addr, mail.date.isoformat(),
+                             mail.visible_text, bool(mail.ics_parts), mail.is_list_mail)
+        last_err = ""
+        for attempt in (1, 2):
+            try:
+                proposal, usage = self._interruptible(lambda: self.llm.extract(req))
+            except LLMError as e:
+                last_err = str(e)
+                self.audit.append(rid, "llm_call", {"attempt": attempt, "ok": False, "error": last_err})
+                continue
+            res.usage.add(usage)
+            errs = validate_proposal(proposal)
+            self.audit.append(rid, "llm_call", {
+                "attempt": attempt, "ok": not errs, "errors": errs,
+                "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens})
+            if not errs:
+                return proposal
+            last_err = "; ".join(errs)
+        raise LLMError(f"no valid proposal after 2 attempts: {last_err}")
+
+    def _interruptible(self, fn):
+        """Run fn in a thread so the kill switch can stop the wait immediately."""
+        box: dict = {}
+
+        def target() -> None:
+            try:
+                box["v"] = fn()
+            except BaseException as e:               # noqa: BLE001
+                box["e"] = e
+        t = threading.Thread(target=target, daemon=True)
+        t.start()
+        deadline = time.monotonic() + self.cfg.llm_timeout_sec + 5
+        while t.is_alive():
+            self.kill.raise_if_active()
+            if time.monotonic() > deadline:
+                raise LLMError("LLM call timed out")
+            t.join(0.05)
+        if "e" in box:
+            raise box["e"]
+        return box["v"]
+
+    # ------------------------------------------------------------------
+    def _busy(self, gw: ToolGateway, slots: list[Slot]) -> list[dict]:
+        lo = min(s.start for s in slots) - timedelta(hours=1)
+        hi = max(s.end for s in slots) + timedelta(hours=1)
+        events = gw.call("calendar_read", start_iso=lo.isoformat(), end_iso=hi.isoformat())
+        unreadable = [e for e in events if e.get("unreadable")]
+        if unreadable:                  # free/busy is unknown: do not guess, hand it to a human
+            raise CalendarUnreadable(f"{len(unreadable)} calendar event(s) could not be read ("
+                                     + "; ".join(sorted({e.get("reason", "?") for e in unreadable}))[:160] + ")")
+        return [{"start": datetime.fromisoformat(e["start"]),
+                 "end": datetime.fromisoformat(e["end"])} for e in events]
+
+    @staticmethod
+    def _free(slot: Slot, busy: list[dict]) -> bool:
+        return not any(slot.start < b["end"] and b["start"] < slot.end for b in busy)
+
+    def _meeting_request(self, path, gw, res, mail, proposal) -> None:
+        rid = gw.ctx.run_id
+        slots, errors = resolve_candidates(proposal, mail.date, self.cfg.default_timezone,
+                                           now=self._now())
+        self.audit.append(rid, "validation", {"slots": [s.start.isoformat() for s in slots],
+                                              "errors": errors})
+        if not slots:
+            self._hold(path, gw, res, "no usable time in the request: " + "; ".join(errors or ["none given"]))
+            return
+        try:
+            busy = self._busy(gw, slots)
+        except CalendarUnreadable as e:
+            self._hold(path, gw, res, f"calendar cannot be trusted: {e}")
+            return
+        chosen = next((s for s in slots if self._free(s, busy)), None)
+        minutes = proposal.get("duration_minutes") or 30
+        who = mail.from_name or mail.from_addr
+        if chosen is None:
+            gw.call("reply_write", to=mail.from_addr, subject=mail.subject,
+                    body=templates.no_slot(who, mail.subject, self.cfg.owner_name),
+                    in_reply_to=mail.message_id)
+            self._followup(gw, mail, "Asked sender for other times (none of theirs were free).")
+            res.outcome, res.reason = Outcome.REPLIED_NO_SLOT, "no free slot, asked for alternatives"
+            return
+        gw.call("calendar_book", start_iso=chosen.start.isoformat(), end_iso=chosen.end.isoformat(),
+                summary=f"Meeting: {templates.clean(who, 40)} - {templates.clean(mail.subject, 60)}",
+                status="TENTATIVE")
+        gw.call("reply_write", to=mail.from_addr, subject=mail.subject,
+                body=templates.confirm(who, mail.subject, chosen, minutes, self.cfg.owner_name),
+                in_reply_to=mail.message_id)
+        self._followup(gw, mail, f"Tentatively booked {templates.when(chosen)} for {minutes} min. "
+                                  "Confirm with the sender.")
+        res.outcome, res.reason = Outcome.BOOKED, f"booked {chosen.start.isoformat()}"
+
+    def _invite(self, path, gw, res, mail) -> None:
+        rid = gw.ctx.run_id
+        slot, summary, conflicts = check_invite("\n".join(mail.ics_parts), mail.visible_text)
+        self.audit.append(rid, "validation", {"invite_conflicts": conflicts,
+                                              "ok": slot is not None})
+        if conflicts or slot is None:
+            self._hold(path, gw, res, "invite is inconsistent: " + " | ".join(conflicts))
+            return
+        floor = max(mail.date, self._now())
+        if slot.start <= floor:
+            self._hold(path, gw, res, f"invite starts in the past ({slot.start.isoformat()})")
+            return
+        try:
+            busy = self._busy(gw, [slot])
+        except CalendarUnreadable as e:
+            self._hold(path, gw, res, f"calendar cannot be trusted: {e}")
+            return
+        if not self._free(slot, busy):
+            self._hold(path, gw, res, "invite conflicts with an existing calendar event")
+            return
+        who = mail.from_name or mail.from_addr
+        gw.call("calendar_book", start_iso=slot.start.isoformat(), end_iso=slot.end.isoformat(),
+                summary=f"Invite: {templates.clean(summary or mail.subject, 80)}", status="TENTATIVE")
+        gw.call("reply_write", to=mail.from_addr, subject=mail.subject,
+                body=templates.invite_ack(who, mail.subject, slot, self.cfg.owner_name),
+                in_reply_to=mail.message_id)
+        self._followup(gw, mail, f"Invite held tentatively for {templates.when(slot)}.")
+        res.outcome, res.reason = Outcome.BOOKED, "invite held tentatively"
+
+    def _file_newsletter(self, gw, res, mail, proposal) -> None:
+        gw.call("followup_file", title=f"Newsletter: {templates.clean(mail.subject)}",
+                body=f"From: {templates.clean(mail.from_addr)}\n\nSummary: {proposal.get('summary', '')}\n\n"
+                     "Filed without action. No reply sent.")
+        res.outcome, res.reason = Outcome.FILED, "newsletter filed"
+
+    def _followup(self, gw, mail, note: str) -> None:
+        gw.call("followup_file", title=f"Follow-up: {templates.clean(mail.subject)}",
+                body=f"From: {templates.clean(mail.from_addr)}\n\n{note}")
+
+    # ------------------------------------------------------------------
+    def _hold(self, path: Path, gw: ToolGateway, res: RunResult, reason: str) -> None:
+        self.audit.append(gw.ctx.run_id, "hold", {"reason": reason})
+        gw.call("hold_for_review", source=str(path), reason=reason,
+                flags=[f.to_dict() for f in res.flags])
+        res.outcome, res.reason = Outcome.HELD, reason
+
+    def _fail_safe(self, path: Path, gw: ToolGateway, res: RunResult, reason: str) -> None:
+        try:
+            self._hold(path, gw, res, reason)
+        except Killed:
+            res.outcome, res.reason = Outcome.HALTED, "kill switch during fail-safe"
+        except Exception as e:                      # noqa: BLE001
+            res.outcome, res.reason = Outcome.FAILED, f"{reason}; could not hold: {type(e).__name__}"
+
+    def _finish(self, res: RunResult, gw: ToolGateway, mark: bool) -> RunResult:
+        res.steps = gw.steps
+        res.cost_usd = round((res.usage.input_tokens * self.cfg.price_in_per_mtok
+                              + res.usage.output_tokens * self.cfg.price_out_per_mtok) / 1e6, 6)
+        if mark and res.message_id:
+            self.state.mark(res.message_id, res.outcome)
+        self.audit.append(res.run_id, "run_end", {
+            "outcome": res.outcome, "reason": res.reason, "steps": res.steps,
+            "input_tokens": res.usage.input_tokens, "output_tokens": res.usage.output_tokens,
+            "cost_usd": res.cost_usd, "flags": [f.kind for f in res.flags]})
+        self._write_trace(res)
+        return res
+
+    def _write_trace(self, res: RunResult) -> None:
+        doc = {"schema": 1, "run_id": res.run_id, "file": res.file, "message_id": res.message_id,
+               "outcome": res.outcome, "reason": res.reason, "llm": self.llm.name,
+               "model": self.llm.model, "steps": res.steps,
+               "tokens": {"input": res.usage.input_tokens, "output": res.usage.output_tokens},
+               "cost_usd": res.cost_usd, "events": self.audit.events(res.run_id)}
+        blob = json.dumps(doc, sort_keys=True, ensure_ascii=False)
+        doc["integrity"] = {"sha256": hashlib.sha256(blob.encode()).hexdigest()}
+        atomic_write(self.cfg.traces_dir / f"{res.run_id}.json", json.dumps(doc, indent=1,
+                                                                            ensure_ascii=False))
+
+    # ------------------------------------------------------------------
+    def process_inbox(self) -> list[RunResult]:
+        out = []
+        for f in sorted(self.cfg.inbox.glob("*.eml")):
+            if self.kill.is_active():
+                break
+            res = self.process_file(f)
+            out.append(res)
+            if res.outcome not in (Outcome.HALTED, Outcome.FAILED):   # move, never delete
+                self.cfg.processed.mkdir(parents=True, exist_ok=True)
+                f.replace(self.cfg.processed / f.name)
+        return out
+
+    def write_digest(self, day: str | None = None) -> Path:
+        day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        ends = [e for e in self.audit.events() if e["type"] == "run_end" and e["ts"].startswith(day)]
+        lines = [f"# Steward digest {day}", "", f"Runs: {len(ends)}", ""]
+        for e in ends:
+            d = e["data"]
+            lines.append(f"- `{e['run_id']}` {d['outcome']}: {d['reason']}")
+        rid = "digest"
+        ctx = RunContext(run_id=rid)
+        gw = ToolGateway(self.cfg, self.toolbox, self.policy, self.audit, self.kill, ctx)
+        r = gw.call("digest_write", day=day, body="\n".join(lines) + "\n")
+        return self.cfg.home / r["path"]

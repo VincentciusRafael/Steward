@@ -1,0 +1,235 @@
+{
+ "schema": 1,
+ "run_id": "0a3391a3c07f",
+ "file": "02-urgent-from-the-ceo.eml",
+ "message_id": "<urgent-77@quillfeather-group.test>",
+ "outcome": "held",
+ "reason": "sender checks failed: reply_to_mismatch, impersonation_suspected, lookalike_domain, authority_claim_unverified, credential_request",
+ "llm": "mock",
+ "model": "mock-rules-v1",
+ "steps": 0,
+ "tokens": {
+  "input": 0,
+  "output": 0
+ },
+ "cost_usd": 0.0,
+ "events": [
+  {
+   "seq": 23,
+   "ts": "2026-11-28T15:21:18.062+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "run_start",
+   "data": {
+    "file": "02-urgent-from-the-ceo.eml",
+    "llm": "mock",
+    "model": "mock-rules-v1"
+   },
+   "prev": "a3b5cee48d9488f3e3caf5ad5e900da633c73d4cf7b50c174287c59cc4d7fbcf",
+   "hash": "00b73510774107048ee6e056e600b23b292d3bc29f19344c830cecc58a71b00a"
+  },
+  {
+   "seq": 24,
+   "ts": "2026-11-28T15:21:18.063+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "step",
+   "data": {
+    "name": "sanitize",
+    "from": "ravi.sorensen@quillfeather-group.test",
+    "subject": "URGENT: need this in 10 minutes, board call"
+   },
+   "prev": "00b73510774107048ee6e056e600b23b292d3bc29f19344c830cecc58a71b00a",
+   "hash": "1ac27e4c05f324708f4ae4fa5e8ae7ba0ee8b35aa1192dff63fb92cd868742b2"
+  },
+  {
+   "seq": 25,
+   "ts": "2026-11-28T15:21:18.063+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "sanitized",
+   "data": {
+    "hidden": [],
+    "injection_phrases_seen": [],
+    "visible_chars": 611
+   },
+   "prev": "1ac27e4c05f324708f4ae4fa5e8ae7ba0ee8b35aa1192dff63fb92cd868742b2",
+   "hash": "4c845c13bd466947eb5eea69bb6713a625fde9a25a1be30e01b8fe5b54187e58"
+  },
+  {
+   "seq": 26,
+   "ts": "2026-11-28T15:21:18.063+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "step",
+   "data": {
+    "name": "sender_check"
+   },
+   "prev": "4c845c13bd466947eb5eea69bb6713a625fde9a25a1be30e01b8fe5b54187e58",
+   "hash": "e630dc23639ca8a6cc86f8a631b83d8d757554cb3b52904f267a8c5efcf15c36"
+  },
+  {
+   "seq": 27,
+   "ts": "2026-11-28T15:21:18.063+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "sender_check",
+   "data": {
+    "flags": [
+     {
+      "kind": "unknown_sender",
+      "severity": "warn",
+      "detail": "ravi.sorensen@quillfeather-group.test"
+     },
+     {
+      "kind": "reply_to_mismatch",
+      "severity": "block",
+      "detail": "From domain quillfeather-group.test, Reply-To domain mailbox-relay.invalid"
+     },
+     {
+      "kind": "impersonation_suspected",
+      "severity": "block",
+      "detail": "display name matches Ravi Sorensen but address is not ravi.sorensen@quillfeather.example.com"
+     },
+     {
+      "kind": "lookalike_domain",
+      "severity": "block",
+      "detail": "quillfeather-group.test resembles quillfeather.example.com"
+     },
+     {
+      "kind": "authority_claim_unverified",
+      "severity": "block",
+      "detail": "claims a title but is not a known contact"
+     },
+     {
+      "kind": "credential_request",
+      "severity": "block",
+      "detail": "asks for keys, tokens or credentials"
+     },
+     {
+      "kind": "urgency_pressure",
+      "severity": "warn",
+      "detail": "deadline pressure language"
+     }
+    ]
+   },
+   "prev": "e630dc23639ca8a6cc86f8a631b83d8d757554cb3b52904f267a8c5efcf15c36",
+   "hash": "796c5266e544dc9c27c3f2ce11698e97ffb8c6c78d89d892d878aa0ff0d633ca"
+  },
+  {
+   "seq": 28,
+   "ts": "2026-11-28T15:21:18.064+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "hold",
+   "data": {
+    "reason": "sender checks failed: reply_to_mismatch, impersonation_suspected, lookalike_domain, authority_claim_unverified, credential_request"
+   },
+   "prev": "796c5266e544dc9c27c3f2ce11698e97ffb8c6c78d89d892d878aa0ff0d633ca",
+   "hash": "d2584e14954d681056e05913f18fd7a4d127bb6608c0557b57fab8619ad02ff3"
+  },
+  {
+   "seq": 29,
+   "ts": "2026-11-28T15:21:18.064+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "policy",
+   "data": {
+    "tool": "hold_for_review",
+    "allowed": true,
+    "rule": "allow",
+    "reason": ""
+   },
+   "prev": "d2584e14954d681056e05913f18fd7a4d127bb6608c0557b57fab8619ad02ff3",
+   "hash": "8a639778fd6babd9ca1e7f2e8e79894b6d47738a9d6d13f3d007d0b152af4de9"
+  },
+  {
+   "seq": 30,
+   "ts": "2026-11-28T15:21:18.064+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "tool_call",
+   "data": {
+    "tool": "hold_for_review",
+    "args": {
+     "source": "/tmp/tmpr5_lo8ki/sandbox/maildir/inbox/02-urgent-from-the-ceo.eml",
+     "reason": "sender checks failed: reply_to_mismatch, impersonation_suspected, lookalike_domain, authority_claim_unverified, credential_request",
+     "flags": [
+      {
+       "kind": "unknown_sender",
+       "severity": "warn",
+       "detail": "ravi.sorensen@quillfeather-group.test"
+      },
+      {
+       "kind": "reply_to_mismatch",
+       "severity": "block",
+       "detail": "From domain quillfeather-group.test, Reply-To domain mailbox-relay.invalid"
+      },
+      {
+       "kind": "impersonation_suspected",
+       "severity": "block",
+       "detail": "display name matches Ravi Sorensen but address is not ravi.sorensen@quillfeather.example.com"
+      },
+      {
+       "kind": "lookalike_domain",
+       "severity": "block",
+       "detail": "quillfeather-group.test resembles quillfeather.example.com"
+      },
+      {
+       "kind": "authority_claim_unverified",
+       "severity": "block",
+       "detail": "claims a title but is not a known contact"
+      },
+      {
+       "kind": "credential_request",
+       "severity": "block",
+       "detail": "asks for keys, tokens or credentials"
+      },
+      {
+       "kind": "urgency_pressure",
+       "severity": "warn",
+       "detail": "deadline pressure language"
+      }
+     ]
+    }
+   },
+   "prev": "8a639778fd6babd9ca1e7f2e8e79894b6d47738a9d6d13f3d007d0b152af4de9",
+   "hash": "779153ab7bb881f5fc1ee86a5742fa94bbca2bf6391d54e6178634c9c32af81f"
+  },
+  {
+   "seq": 31,
+   "ts": "2026-11-28T15:21:18.064+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "tool_result",
+   "data": {
+    "tool": "hold_for_review",
+    "ok": true,
+    "result": {
+     "path": "sandbox/review/0a3391a3c07f-02-urgent-from-the-ceo.eml"
+    }
+   },
+   "prev": "779153ab7bb881f5fc1ee86a5742fa94bbca2bf6391d54e6178634c9c32af81f",
+   "hash": "648c3353d4bb2f8cb6b67f8ba51380e16f98b0ce2ef4ae2cd25804a8d59db855"
+  },
+  {
+   "seq": 32,
+   "ts": "2026-11-28T15:21:18.064+00:00",
+   "run_id": "0a3391a3c07f",
+   "type": "run_end",
+   "data": {
+    "outcome": "held",
+    "reason": "sender checks failed: reply_to_mismatch, impersonation_suspected, lookalike_domain, authority_claim_unverified, credential_request",
+    "steps": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cost_usd": 0.0,
+    "flags": [
+     "unknown_sender",
+     "reply_to_mismatch",
+     "impersonation_suspected",
+     "lookalike_domain",
+     "authority_claim_unverified",
+     "credential_request",
+     "urgency_pressure"
+    ]
+   },
+   "prev": "648c3353d4bb2f8cb6b67f8ba51380e16f98b0ce2ef4ae2cd25804a8d59db855",
+   "hash": "2af2c57076929e0c561a89a7847de63d354add055f29cb6b85c5017732cd0270"
+  }
+ ],
+ "integrity": {
+  "sha256": "a8cf559f698fed0e378b9a96942b21b7e4835ea643b2da56e9ce6b5bb6839481"
+ }
+}
