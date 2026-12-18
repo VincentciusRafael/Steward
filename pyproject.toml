@@ -13,6 +13,7 @@ dependencies = ["tzdata; sys_platform == 'win32'"]   # Windows has no IANA time 
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+postgres = ["psycopg[binary]>=3.1"]
 
 [project.scripts]
 steward = "steward.cli:main"

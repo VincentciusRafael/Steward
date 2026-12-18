@@ -12,6 +12,7 @@ from .killswitch import KillSwitch
 from .monitor import snapshot, watch
 from .runner import Runner
 from .seed import seed
+from .store import make_store
 
 
 def _print_result(r) -> None:
@@ -49,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
 
     a = ap.parse_args(argv)
     cfg = Config.load(a.home)
-    kill = KillSwitch(cfg)
+    kill = KillSwitch(cfg, make_store(cfg))
 
     if a.cmd == "kill":
         kill.trigger(a.reason)

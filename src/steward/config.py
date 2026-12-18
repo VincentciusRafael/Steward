@@ -41,12 +41,16 @@ class Config:
     poll_sec: float = 2.0
     price_in_per_mtok: float = 0.0
     price_out_per_mtok: float = 0.0
+    database_url: str = field(default="", repr=False)
+    store_path: Path | None = None
+    dashboard_token: str = field(default="", repr=False)
 
     @classmethod
     def load(cls, home: str | Path | None = None) -> "Config":
         home_path = Path(home or os.environ.get("STEWARD_HOME", ".")).resolve()
         load_dotenv(home_path / ".env")
         e = os.environ.get
+        store_path = e("STEWARD_STORE_PATH", "").strip()
         return cls(
             home=home_path,
             llm_provider=e("LLM_PROVIDER", "mock").strip().lower(),
@@ -64,6 +68,9 @@ class Config:
             poll_sec=float(e("POLL_SEC", "2")),
             price_in_per_mtok=float(e("PRICE_IN_PER_MTOK", "0")),
             price_out_per_mtok=float(e("PRICE_OUT_PER_MTOK", "0")),
+            database_url=e("STEWARD_DATABASE_URL", "").strip(),
+            store_path=Path(store_path) if store_path else None,
+            dashboard_token=e("STEWARD_DASHBOARD_TOKEN", "").strip(),
         )
 
     # --- sandbox layout -------------------------------------------------

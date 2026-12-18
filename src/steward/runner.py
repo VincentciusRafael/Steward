@@ -21,6 +21,7 @@ from .models import Flag, Outcome, ParsedMail, Slot, Usage
 from .policy import Policy, PolicyDenied, RunContext
 from .security import known_secret_values
 from .sender_check import Contacts, check_sender
+from .store import make_store
 from .tools import RunTimeout, StepLimit, ToolGateway, Toolbox
 from .validator import check_invite, resolve_candidates, validate_proposal
 
@@ -67,7 +68,8 @@ class Runner:
                  now=None) -> None:
         self.cfg = cfg
         self._now = now or (lambda: datetime.now(timezone.utc))   # injectable for tests
-        self.kill = kill or KillSwitch(cfg)
+        self.store = make_store(cfg)
+        self.kill = kill or KillSwitch(cfg, self.store)
         secrets = known_secret_values(cfg.home)
         self.audit = AuditLog(cfg.audit_path, secrets)
         self.policy = Policy(cfg, self.audit, secrets)
@@ -310,6 +312,7 @@ class Runner:
             "input_tokens": res.usage.input_tokens, "output_tokens": res.usage.output_tokens,
             "cost_usd": res.cost_usd, "flags": [f.kind for f in res.flags]})
         self._write_trace(res)
+        self._publish(res)
         return res
 
     def _write_trace(self, res: RunResult) -> None:
@@ -327,6 +330,19 @@ class Runner:
             # The run already happened; a lost trace must not crash the watcher.
             self.audit.append(res.run_id, "error",
                               {"type": "trace_write", "msg": str(e)[:200]})
+
+    def _publish(self, res: RunResult) -> None:
+        """Mirror the dashboard view to the shared store, if one is configured.
+        A store failure must never fail the run itself."""
+        if self.store is None:
+            return
+        try:
+            from .dashboard import build_state       # local import: dashboard is optional
+            self.store.put_state(build_state(self.cfg))
+            self.store.put_trace(res.run_id, self.audit.events(res.run_id))
+        except Exception as e:                       # noqa: BLE001
+            self.audit.append(res.run_id, "error",
+                              {"type": "remote_publish", "msg": type(e).__name__})
 
     # ------------------------------------------------------------------
     def process_inbox(self) -> list[RunResult]:

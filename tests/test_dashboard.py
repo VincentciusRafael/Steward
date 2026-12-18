@@ -40,6 +40,12 @@ class DashboardTests(SandboxCase):
     def test_foreign_host_rejected(self):
         self.assertEqual(self.req("/api/state", headers={"Host": "evil.example.com"})[0], 403)
 
+    def test_favicon_is_served_when_present(self):
+        self.assertEqual(self.req("/favicon.png")[0], 404)
+        (self.cfg.home / "docs").mkdir()
+        (self.cfg.home / "docs" / "steward-app-icon.png").write_bytes(b"png")
+        self.assertEqual(self.req("/favicon.png")[0], 200)
+
     def test_kill_needs_header_and_works(self):
         self.assertEqual(self.req("/api/kill", "POST")[0], 403)
         self.assertEqual(self.req("/api/kill", "POST", {"X-Steward": "1",

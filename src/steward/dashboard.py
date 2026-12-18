@@ -4,6 +4,8 @@ Binds to 127.0.0.1 only, rejects foreign Host headers, and renders every piece o
 email-derived text with textContent, so a hostile email cannot inject markup."""
 from __future__ import annotations
 
+import base64
+import hmac
 import json
 from email import policy
 from email.parser import BytesParser
@@ -66,58 +68,158 @@ def build_state(cfg: Config) -> dict:
     }
 
 
-def make_server(cfg: Config, port: int = 8765) -> ThreadingHTTPServer:
+EMPTY_STATE = {
+    "killed": False, "kill_reason": "", "audit_ok": True, "audit_bad_seq": None,
+    "audit_events": 0, "llm": "-", "outcomes": {}, "denials": 0,
+    "tokens_in": 0, "tokens_out": 0, "cost": 0.0, "runs": [], "review": [],
+    "outbox": [], "calendar": [], "events": [],
+}
+
+
+def remote_state(store) -> dict:
+    """The last published snapshot, with the latest remote kill command applied.
+    Raises if the store cannot be read (the HTTP layer turns that into a 503)."""
+    published = store.get_state() or {}
+    doc = {**EMPTY_STATE, **published}
+    try:
+        cmd = store.latest_command()
+    except Exception:
+        cmd = None
+    if cmd:
+        doc["killed"] = cmd.get("action") == "kill"
+        doc["kill_reason"] = str(cmd.get("reason") or "") if doc["killed"] else ""
+    return doc
+
+
+def make_handler(cfg: Config, store=None):
+    """HTTP handler for the dashboard. With a `store` it runs as a public,
+    authenticated deployment (e.g. Vercel); without one it is localhost-only."""
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a) -> None:
             pass
 
+        def _host(self) -> str:
+            return (self.headers.get("Host") or "").rsplit(":", 1)[0]
+
         def _local(self) -> bool:
-            return (self.headers.get("Host") or "").rsplit(":", 1)[0] in ("127.0.0.1", "localhost")
+            if store is not None:
+                return True             # deployed on purpose; authentication is the control
+            return self._host() in ("127.0.0.1", "localhost")
+
+        def _authorised(self) -> bool:
+            if store is None:
+                return True
+            token = cfg.dashboard_token
+            if not token:
+                return False
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Basic "):
+                return False
+            try:
+                raw = base64.b64decode(header[6:]).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                return False
+            _, _, password = raw.partition(":")
+            return hmac.compare_digest(password, token)
+
+        def _gate(self) -> bool:
+            if not self._local():
+                self._send(403, b'{"error":"forbidden host"}')
+                return False
+            if store is not None and not cfg.dashboard_token:
+                self._send(503, b'{"error":"STEWARD_DASHBOARD_TOKEN is not set"}')
+                return False
+            if not self._authorised():
+                self._send(401, b'{"error":"authentication required"}')
+                return False
+            return True
 
         def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
             self.send_response(code)
-            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            suffix = "; charset=utf-8" if ctype.startswith("text/") or ctype == "application/json" else ""
+            self.send_header("Content-Type", ctype + suffix)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if code == 401:
+                self.send_header("WWW-Authenticate", 'Basic realm="Steward", charset="UTF-8"')
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; style-src 'unsafe-inline'; "
-                             "script-src 'unsafe-inline'; connect-src 'self'")
+                             "script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'")
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self) -> None:
-            if not self._local():
-                return self._send(403, b'{"error":"forbidden host"}')
+            if not self._gate():
+                return
             if self.path == "/":
                 return self._send(200, PAGE.encode(), "text/html")
+            if self.path == "/favicon.png":
+                icon = cfg.home / "docs" / "steward-app-icon.png"
+                if icon.is_file():
+                    return self._send(200, icon.read_bytes(), "image/png")
+                return self._send(404, b'{"error":"not found"}')
             if self.path == "/api/state":
-                return self._send(200, json.dumps(build_state(cfg)).encode())
+                if store is None:
+                    state = build_state(cfg)
+                else:
+                    try:
+                        state = remote_state(store)
+                    except Exception as e:      # noqa: BLE001
+                        return self._send(503, json.dumps(
+                            {"error": f"store unavailable: {type(e).__name__}"}).encode())
+                return self._send(200, json.dumps(state).encode())
             if self.path.startswith("/api/run/"):
                 rid = self.path.rsplit("/", 1)[-1][:32]
-                evs = [{"ts": e["ts"][11:23], "type": e["type"], "data": e["data"]}
-                       for e in AuditLog(cfg.audit_path).events(rid)]
+                if store is None:
+                    evs = [{"ts": e["ts"][11:23], "type": e["type"], "data": e["data"]}
+                           for e in AuditLog(cfg.audit_path).events(rid)]
+                else:
+                    try:
+                        evs = store.get_trace(rid) or []
+                    except Exception:
+                        evs = []
                 return self._send(200, json.dumps(evs).encode())
             self._send(404, b'{"error":"not found"}')
 
         def do_POST(self) -> None:
+            if not self._gate():
+                return
             origin = self.headers.get("Origin")
-            if (not self._local() or self.headers.get("X-Steward") != "1"
-                    or (origin and origin.split("//")[-1].rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"))):
+            if self.headers.get("X-Steward") != "1":
                 return self._send(403, b'{"error":"forbidden"}')
-            kill = KillSwitch(cfg)
+            if origin:
+                origin_host = origin.split("//")[-1].rsplit(":", 1)[0]
+                if origin_host not in ("127.0.0.1", "localhost", self._host()):
+                    return self._send(403, b'{"error":"forbidden"}')
             if self.path == "/api/kill":
-                kill.trigger("dashboard button")
+                action = "kill"
             elif self.path == "/api/resume":
-                kill.clear()
+                action = "resume"
             else:
                 return self._send(404, b'{"error":"not found"}')
+            if store is None:
+                kill = KillSwitch(cfg)
+                if action == "kill":
+                    kill.trigger("dashboard button")
+                else:
+                    kill.clear()
+            else:
+                try:
+                    store.request(action, "dashboard button")
+                except Exception as e:      # noqa: BLE001
+                    return self._send(503, json.dumps(
+                        {"error": f"store unavailable: {type(e).__name__}"}).encode())
             self._send(200, b'{"ok":true}')
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return Handler
 
 
-def serve(cfg: Config, port: int = 8765) -> None:
-    srv = make_server(cfg, port)
+def make_server(cfg: Config, port: int = 8765, store=None) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(cfg, store))
+
+
+def serve(cfg: Config, port: int = 8765, store=None) -> None:
+    srv = make_server(cfg, port, store)
     print(f"Steward dashboard: http://127.0.0.1:{srv.server_address[1]}  (Ctrl-C to stop)")
     try:
         srv.serve_forever()
@@ -131,7 +233,7 @@ PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" type="image/svg+xml" href="/docs/steward-app-icon.png">
+<link rel="icon" type="image/png" href="/favicon.png">
 <title>Steward · Operations</title>
 <script>
 try {
