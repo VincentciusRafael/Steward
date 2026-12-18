@@ -72,6 +72,20 @@ class PolicyTests(SandboxCase):
         with self.assertRaises(PolicyDenied):
             self.gateway().call("hold_for_review", source="/etc/passwd", reason="x", flags=[])
 
+    def test_booking_times_must_be_valid(self):
+        for start, end in (("not-a-date", "2026-12-02T14:30:00+00:00"),
+                           ("2026-12-02T15:00:00+00:00", "2026-12-02T14:00:00+00:00"),
+                           ("2026-12-02T14:00:00", "2026-12-02T15:00:00+00:00")):
+            with self.assertRaises(PolicyDenied) as cm:
+                self.gateway().call("calendar_book", start_iso=start, end_iso=end,
+                                    summary="x", status="TENTATIVE")
+            self.assertEqual(cm.exception.decision.rule, "bad_time")
+
+    def test_digest_day_cannot_escape_the_digest_directory(self):
+        with self.assertRaises(PolicyDenied) as cm:
+            self.gateway().call("digest_write", day="../../evil", body="x")
+        self.assertEqual(cm.exception.decision.rule, "bad_day")
+
 
 class AuditTests(SandboxCase):
     def test_chain_verifies_and_detects_tampering(self):
@@ -91,6 +105,17 @@ class AuditTests(SandboxCase):
     def test_secrets_are_redacted_in_audit(self):
         self.runner.audit.append("r", "x", {"msg": "token sk-abcdefghijklmnopqrstuv here"})
         self.assertNotIn("sk-abcdefghijklmnop", self.cfg.audit_path.read_text())
+
+    def test_corrupt_line_is_reported_and_does_not_crash(self):
+        self.runner.process_file(self.deliver("a.eml", eml()))
+        with self.cfg.audit_path.open("a", encoding="utf-8") as fh:
+            fh.write("{ this is not json\n")
+        ok, bad, _ = self.runner.audit.verify()
+        self.assertFalse(ok)
+        self.assertIsNotNone(bad)
+        self.assertTrue(self.runner.audit.events())      # readable events are still returned
+        from steward.audit import AuditLog
+        self.assertIsInstance(AuditLog(self.cfg.audit_path).events(), list)   # reopening works
 
 
 class KillSwitchTests(SandboxCase):

@@ -45,8 +45,11 @@ Put in candidates only times the sender actually offers. Never invent a time of 
 
 
 def build_user_prompt(req: ExtractRequest) -> str:
-    body = req.text.replace("</untrusted_email", "[/untrusted_email")
-    return (f"Email date: {req.date_iso}\nSender: {req.from_addr}\nSubject: {req.subject}\n"
+    # Both the subject and the body are attacker-controlled. Keep the subject on one
+    # line and neutralise any attempt to close the untrusted block (any case/spacing).
+    subject = re.sub(r"\s+", " ", req.subject)[:200]
+    body = re.sub(r"</\s*untrusted_email", "[/untrusted_email", req.text, flags=re.I)
+    return (f"Email date: {req.date_iso}\nSender: {req.from_addr}\nSubject: {subject}\n"
             f"Has calendar attachment: {req.has_ics}\n<untrusted_email>\n{body}\n</untrusted_email>")
 
 
@@ -183,9 +186,15 @@ class AnthropicLLM:
                 data = json.loads(resp.read().decode())
         except (urllib.error.URLError, TimeoutError, ValueError) as e:
             raise LLMError(f"LLM request failed: {type(e).__name__}") from None
-        text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-        usage = Usage(data.get("usage", {}).get("input_tokens", 0),
-                      data.get("usage", {}).get("output_tokens", 0))
+        if not isinstance(data, dict):
+            raise LLMError("LLM response is not a JSON object")
+        content = data.get("content")
+        if not isinstance(content, list):
+            content = []
+        text = "".join(b.get("text", "") for b in content
+                       if isinstance(b, dict) and b.get("type") == "text")
+        usage_d = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        usage = Usage(int(usage_d.get("input_tokens") or 0), int(usage_d.get("output_tokens") or 0))
         return parse_json_object(text), usage
 
 

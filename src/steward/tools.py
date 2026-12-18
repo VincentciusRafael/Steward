@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 import uuid
@@ -89,7 +90,8 @@ class Toolbox:
         return {"path": str(dest.relative_to(self.cfg.home))}
 
     def digest_write(self, run_id: str, day: str, body: str) -> dict:
-        path = self.cfg.digests / f"{clean(day, 20)}.md"
+        safe = re.sub(r"[^0-9A-Za-z._-]", "_", str(day))[:40].strip("._") or "digest"
+        path = self.cfg.digests / f"{safe}.md"
         atomic_write(path, body)
         return {"path": str(path.relative_to(self.cfg.home))}
 

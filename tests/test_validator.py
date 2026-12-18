@@ -21,6 +21,18 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(errs, [])
         self.assertEqual(slots[0].start.isoformat(), "2026-12-01T14:00:00+00:00")
 
+    def test_this_week_keeps_the_current_week(self):
+        # REF is Friday 27 Nov 2026: "this week Friday" is today, not next Friday.
+        p = {"candidates": [{"weekday": "friday", "week": "this", "time": "14:00"}]}
+        slots, errs = resolve_candidates(p, REF, "UTC")
+        self.assertEqual(errs, [])
+        self.assertEqual(slots[0].start.date().isoformat(), "2026-11-27")
+
+    def test_unqualified_weekday_means_the_next_one(self):
+        p = {"candidates": [{"weekday": "friday", "time": "14:00"}]}
+        slots, _ = resolve_candidates(p, REF, "UTC")
+        self.assertEqual(slots[0].start.date().isoformat(), "2026-12-04")
+
     def test_impossible_and_past_dates_are_errors(self):
         slots, errs = resolve_candidates(
             {"candidates": [{"date": "2027-02-30"}, {"date": "2020-01-01"}]}, REF, "UTC")

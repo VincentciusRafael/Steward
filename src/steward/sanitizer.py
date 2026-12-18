@@ -9,7 +9,10 @@ from __future__ import annotations
 import re
 from html.parser import HTMLParser
 
-ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u202a-\u202e\u2066-\u2069]")
+ZERO_WIDTH = re.compile(
+    "[\u200b\u200c\u200d\u2060\ufeff\u00ad\u202a-\u202e\u2066-\u2069"
+    "\u180e\u2061-\u2064\u206a-\u206f\u3164\uffa0\u115f\u1160\u17b4\u17b5"
+    "\U000e0000-\U000e007f]")
 VOID_TAGS = {"br", "hr", "img", "meta", "link", "input", "area", "base", "col",
              "embed", "source", "track", "wbr"}
 BLOCK_TAGS = {"p", "div", "li", "tr", "table", "ul", "ol", "blockquote", "section",
@@ -81,7 +84,9 @@ def parse_style(style: str) -> dict[str, str]:
     for decl in style.split(";"):
         if ":" in decl:
             k, v = decl.split(":", 1)
-            out[k.strip().lower()] = v.strip().lower()
+            # `display:none!important` must be judged the same as `display:none`.
+            v = re.sub(r"\s*!important\s*$", "", v.strip(), flags=re.I)
+            out[k.strip().lower()] = v.lower()
     return out
 
 
@@ -103,6 +108,20 @@ def _font_px(value: str | None) -> float | None:
         return None
     n, unit = float(m.group(1)), m.group(2) or "px"
     return {"px": n, "pt": n * 1.33, "em": n * 16, "rem": n * 16, "%": n * 0.16}[unit]
+
+
+def _invisible_color(value: str | None) -> bool:
+    """A colour that renders as nothing: transparent, or fully transparent alpha."""
+    if not value:
+        return False
+    v = value.strip().lower()
+    if v == "transparent":
+        return True
+    m = re.fullmatch(r"rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)", v)
+    if m and float(m.group(1)) == 0:
+        return True
+    m = re.fullmatch(r"#[0-9a-f]{6}([0-9a-f]{2})", v)
+    return bool(m and m.group(1) == "00")
 
 
 def hidden_reason(tag: str, attr: dict[str, str], style: dict[str, str],
@@ -128,6 +147,8 @@ def hidden_reason(tag: str, attr: dict[str, str], style: dict[str, str],
             return "offscreen"
     if "hidden" in attr or attr.get("aria-hidden", "").lower() == "true":
         return "hidden_attribute"
+    if _invisible_color(style.get("color")):
+        return "invisible_text"
     if color and contrast(color, bg or "#ffffff") < 1.2:
         return "low_contrast_text"
     return None

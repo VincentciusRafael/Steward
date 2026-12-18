@@ -89,11 +89,15 @@ def resolve_candidates(p: dict, ref: datetime, default_tz: str,
                 d = date.fromisoformat(c["date"])
             elif c.get("weekday"):
                 wd = WEEKDAYS.index(str(c["weekday"]).lower())
-                if c.get("week") == "next":
+                week = c.get("week")
+                if week == "next":
                     monday = ref_local.date() - timedelta(days=ref_local.weekday()) + timedelta(days=7)
                     d = monday + timedelta(days=wd)
                 else:
-                    d = ref_local.date() + timedelta(days=(wd - ref_local.weekday()) % 7 or 7)
+                    delta = (wd - ref_local.weekday()) % 7
+                    if week != "this" and delta == 0:
+                        delta = 7        # an unqualified weekday means the next one, not today
+                    d = ref_local.date() + timedelta(days=delta)
             else:
                 errors.append("candidate has neither a date nor a weekday")
                 continue

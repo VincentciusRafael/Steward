@@ -320,8 +320,13 @@ class Runner:
                "cost_usd": res.cost_usd, "events": self.audit.events(res.run_id)}
         blob = json.dumps(doc, sort_keys=True, ensure_ascii=False)
         doc["integrity"] = {"sha256": hashlib.sha256(blob.encode()).hexdigest()}
-        atomic_write(self.cfg.traces_dir / f"{res.run_id}.json", json.dumps(doc, indent=1,
-                                                                            ensure_ascii=False))
+        try:
+            atomic_write(self.cfg.traces_dir / f"{res.run_id}.json",
+                         json.dumps(doc, indent=1, ensure_ascii=False))
+        except OSError as e:
+            # The run already happened; a lost trace must not crash the watcher.
+            self.audit.append(res.run_id, "error",
+                              {"type": "trace_write", "msg": str(e)[:200]})
 
     # ------------------------------------------------------------------
     def process_inbox(self) -> list[RunResult]:

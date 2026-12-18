@@ -38,9 +38,10 @@ class KillSwitch:
 
     def reason(self) -> str:
         try:
-            return json.loads(self.file.read_text(encoding="utf-8")).get("reason", "kill switch")
+            data = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return "kill switch"
+        return data.get("reason", "kill switch") if isinstance(data, dict) else "kill switch"
 
     def install_signal_handlers(self) -> None:
         """Ctrl-C and SIGTERM stop the agent in-process (not persisted)."""

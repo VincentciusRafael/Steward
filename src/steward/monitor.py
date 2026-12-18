@@ -13,13 +13,14 @@ def snapshot(cfg: Config, tail: int = 14) -> str:
     events = audit.events()
     kill = KillSwitch(cfg)
     ends = [e for e in events if e["type"] == "run_end"]
-    denied = sum(1 for e in events if e["type"] == "policy" and not e["data"]["allowed"])
+    denied = sum(1 for e in events if e["type"] == "policy" and not e["data"].get("allowed"))
     tokens_in = sum(e["data"].get("input_tokens", 0) for e in ends)
     tokens_out = sum(e["data"].get("output_tokens", 0) for e in ends)
     cost = sum(e["data"].get("cost_usd", 0.0) for e in ends)
     by: dict[str, int] = {}
     for e in ends:
-        by[e["data"]["outcome"]] = by.get(e["data"]["outcome"], 0) + 1
+        outcome = e["data"].get("outcome", "unknown")
+        by[outcome] = by.get(outcome, 0) + 1
     ok, bad, n = audit.verify()
     status = f"KILLED ({kill.reason()})" if kill.is_active() else "RUNNING"
     last_step = next((e for e in reversed(events) if e["type"] in ("step", "tool_call")), None)

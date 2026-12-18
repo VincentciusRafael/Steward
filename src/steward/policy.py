@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .audit import AuditLog
@@ -69,6 +70,8 @@ class Policy:
             return self._reply(args, ctx, text)
         if tool == "calendar_book":
             return self._book(args)
+        if tool == "digest_write":
+            return self._digest(args)
         if tool == "hold_for_review":
             src = Path(args["source"]).resolve()
             if not src.is_relative_to(self.cfg.sandbox.resolve()):
@@ -95,6 +98,21 @@ class Policy:
     def _book(self, args: dict) -> Decision:
         if str(args["status"]).upper() != "TENTATIVE":
             return _deny("booking_not_tentative", "events may only be booked as TENTATIVE")
+        try:
+            start = datetime.fromisoformat(str(args["start_iso"]))
+            end = datetime.fromisoformat(str(args["end_iso"]))
+        except ValueError:
+            return _deny("bad_time", "start_iso and end_iso must be ISO 8601 datetimes")
+        if start.tzinfo is None or end.tzinfo is None:
+            return _deny("bad_time", "start_iso and end_iso must include a time zone")
+        if end <= start:
+            return _deny("bad_time", "the event must end after it starts")
         if self.audit.count_recent("calendar_book", 86400) >= self.cfg.max_bookings_per_day:
             return _deny("rate_bookings", f"limit of {self.cfg.max_bookings_per_day} bookings per day")
+        return _ok()
+
+    def _digest(self, args: dict) -> Decision:
+        # The day becomes a file name, so only a plain date is accepted (no separators).
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(args.get("day", ""))):
+            return _deny("bad_day", "day must be YYYY-MM-DD")
         return _ok()

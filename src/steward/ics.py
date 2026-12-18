@@ -214,7 +214,13 @@ def _month_days(y: int, m: int, rule: dict, d0: date) -> list[date]:
 def _dates(rule: dict, d0: date):
     freq, n, k = rule["freq"], rule["interval"], 0
     wds = sorted({wd for _, wd in rule["byday"]}) or [d0.weekday()]
+    guard = 0
     while True:
+        # Some rules never produce a date (e.g. MONTHLY;BYMONTH=2;BYMONTHDAY=31),
+        # so count every pass, not only the yielded dates, or this loops forever.
+        guard += 1
+        if guard > _MAX_ITER:
+            raise ValueError("RRULE expands too far to check")
         if freq == "DAILY":
             d = d0 + timedelta(days=k * n)
             dim = calendar.monthrange(d.year, d.month)[1]
@@ -326,5 +332,12 @@ def append_event(path: Path, uid: str, start: datetime, end: datetime,
              f"SUMMARY:{_esc(summary)}\r\nSTATUS:{status}\r\nEND:VEVENT\r\n")
     idx = text.rfind("END:VCALENDAR")
     if idx == -1:
-        text, idx = EMPTY_CAL, EMPTY_CAL.rfind("END:VCALENDAR")
+        # Never discard events just because the closing line is missing: keep the
+        # existing calendar, append the event and close it properly.
+        if "BEGIN:VCALENDAR" not in text.upper():
+            text, idx = EMPTY_CAL, EMPTY_CAL.rfind("END:VCALENDAR")
+        else:
+            text = text.rstrip("\r\n") + "\r\n" + block + "END:VCALENDAR\r\n"
+            atomic_write(path, text)
+            return
     atomic_write(path, text[:idx] + block + text[idx:])

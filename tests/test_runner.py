@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from helpers import SandboxCase, eml
+from helpers import REF, SandboxCase, eml
 from steward.ics import read_calendar
 from steward.llm import LLMError
 
@@ -116,7 +116,7 @@ class ContactsReloadTests(SandboxCase):
         saved = self.cfg.contacts_path.read_text()
         self.cfg.contacts_path.unlink()
         from steward.runner import Runner
-        runner = Runner(self.cfg)                     # starts with no address book
+        runner = Runner(self.cfg, now=lambda: REF)    # fixed clock: the test must not depend on today
         self.cfg.contacts_path.write_text(saved)      # address book appears later
         res = runner.process_file(self.deliver("a.eml", eml(mid="<r1@x>")))
         self.assertEqual(res.outcome, "booked")

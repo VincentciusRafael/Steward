@@ -34,7 +34,7 @@ def parse_mail(raw: bytes) -> ParsedMail:
             continue
         if ctype == "text/plain" and part.get_content_disposition() != "attachment":
             plain.append(content)
-        elif ctype == "text/html":
+        elif ctype == "text/html" and part.get_content_disposition() != "attachment":
             html.append(content)
         elif ctype == "text/calendar":
             ics.append(content)
@@ -46,7 +46,9 @@ def parse_mail(raw: bytes) -> ParsedMail:
         html_visible.append(vis)
         hidden.extend(hid)
 
-    visible = "\n\n".join(plain) if plain else "\n\n".join(html_visible)
+    # An empty text/plain part must not mask a real HTML body.
+    plain_text = "\n\n".join(p for p in plain if p.strip())
+    visible = plain_text if plain_text else "\n\n".join(html_visible)
     visible, zw = strip_zero_width(visible)
     if zw:
         hidden.append({"kind": "zero_width_chars", "text": f"{zw} invisible characters removed"})
