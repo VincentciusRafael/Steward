@@ -117,11 +117,7 @@ class ContactsReloadTests(SandboxCase):
         self.cfg.contacts_path.unlink()
         from helpers import REF
         from steward.runner import Runner
-<<<<<<< HEAD
-        runner = Runner(self.cfg, now=lambda: REF)    # fixed clock: the test must not depend on today
-=======
         runner = Runner(self.cfg, now=lambda: REF)   # fixed clock: starts with no address book
->>>>>>> b183a1f (Add Dashboard Web)
         self.cfg.contacts_path.write_text(saved)      # address book appears later
         res = runner.process_file(self.deliver("a.eml", eml(mid="<r1@x>")))
         self.assertEqual(res.outcome, "booked")

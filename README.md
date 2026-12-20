@@ -131,26 +131,8 @@ tool call.
 
 ## Security and safety
 
-<<<<<<< HEAD
-**Dashboard on Vercel.** The agent itself must keep running where the mailbox is (it is a
-long-running watcher), so only the dashboard is hosted. Set a Postgres URL and a password,
-deploy the repo, and run the agent locally with the same `STEWARD_DATABASE_URL`:
-
-```bash
-STEWARD_DATABASE_URL=postgresql://...   STEWARD_DASHBOARD_TOKEN=change-me   vercel
-```
-
-After every message the agent publishes a dashboard snapshot and that run's trace to the
-store, and it polls the store for kill/resume requests from the dashboard. The deployed
-dashboard is protected by HTTP Basic auth (any username, the token as password). Without
-a store the dashboard is localhost-only. For local testing, `STEWARD_STORE_PATH=state/store.db`
-uses SQLite instead of Postgres.
-
-**Kill switch.** In a second terminal while it runs: `steward kill`. Clear it with
-`steward resume`. Live terminal view: `steward monitor`.
-=======
-Details and code locations are in [SAFETY.md](SAFETY.md).
->>>>>>> b183a1f (Add Dashboard Web)
+Details and code locations are in [SAFETY.md](SAFETY.md). Deployment notes are in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 - **Guardrails** enforced in code (default-deny policy engine, strict proposal schema,
   fixed reply templates, rate caps, step cap and timeout).

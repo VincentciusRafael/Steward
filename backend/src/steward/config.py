@@ -25,7 +25,8 @@ def _bool(name: str, default: bool) -> bool:
 
 def _default_database_url(home: Path) -> str:
     explicit = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
-                or os.environ.get("POSTGRES_PRISMA_URL"))
+                or os.environ.get("POSTGRES_PRISMA_URL")
+                or os.environ.get("STEWARD_DATABASE_URL"))
     if explicit:
         return explicit
     return f"sqlite:///{(home / 'state' / 'steward.db').as_posix()}"
@@ -49,12 +50,11 @@ class Config:
     poll_sec: float = 2.0
     price_in_per_mtok: float = 0.0
     price_out_per_mtok: float = 0.0
-    database_url: str = field(default="", repr=False)
     store_path: Path | None = None
     dashboard_token: str = field(default="", repr=False)
 
     # --- dashboard / database / Vercel ------------------------------------
-    database_url: str = "sqlite:///./state/steward.db"
+    database_url: str = field(default="sqlite:///./state/steward.db", repr=False)
     session_secret: str = field(default="", repr=False)
     cron_secret: str = field(default="", repr=False)
     ingest_secret: str = field(default="", repr=False)
@@ -81,14 +81,11 @@ class Config:
         load_dotenv(home_path / ".env")
         load_dotenv(home_path / ".env.local")
         e = os.environ.get
-<<<<<<< HEAD:src/steward/config.py
-        store_path = e("STEWARD_STORE_PATH", "").strip()
-=======
         on_vercel = bool(e("VERCEL"))
         steward_env = e("STEWARD_ENV", "production" if on_vercel else "development").strip().lower()
         queue_mode = e("QUEUE_MODE", "vercel" if on_vercel else "local").strip().lower()
         blob_access = e("BLOB_ACCESS", "private").strip().lower()
->>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/config.py
+        store_path = e("STEWARD_STORE_PATH", "").strip()
         return cls(
             home=home_path,
             llm_provider=e("LLM_PROVIDER", "mock").strip().lower(),
@@ -106,12 +103,9 @@ class Config:
             poll_sec=float(e("POLL_SEC", "2")),
             price_in_per_mtok=float(e("PRICE_IN_PER_MTOK", "0")),
             price_out_per_mtok=float(e("PRICE_OUT_PER_MTOK", "0")),
-<<<<<<< HEAD:src/steward/config.py
-            database_url=e("STEWARD_DATABASE_URL", "").strip(),
+            database_url=_default_database_url(home_path),
             store_path=Path(store_path) if store_path else None,
             dashboard_token=e("STEWARD_DASHBOARD_TOKEN", "").strip(),
-=======
-            database_url=_default_database_url(home_path),
             session_secret=e("SESSION_SECRET", ""),
             cron_secret=e("CRON_SECRET", ""),
             ingest_secret=e("STEWARD_INGEST_SECRET", ""),
@@ -131,7 +125,6 @@ class Config:
             blob_access=blob_access,
             demo_seed=_bool("STEWARD_DEMO_SEED", steward_env != "production"),
             frontend_dist=e("STEWARD_FRONTEND_DIST", ""),
->>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/config.py
         )
 
     def with_overrides(self, **changes) -> "Config":

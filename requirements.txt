@@ -1,3 +1,0 @@
-# Installed by Vercel for the dashboard deployment.
-# The local agent stays standard-library only; psycopg is imported lazily.
-psycopg[binary]>=3.1

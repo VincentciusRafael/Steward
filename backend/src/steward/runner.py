@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -30,6 +30,19 @@ from .validator import check_invite, resolve_candidates, validate_proposal
 
 
 log = logging.getLogger("steward.runner")
+
+
+def _legacy_store(cfg: Config):
+    """The optional shared store used by the legacy file-based dashboard, or None.
+
+    Only an explicit legacy setting enables it (never the default SQLite dashboard
+    database), so normal runs do not write to a remote store by accident.
+    """
+    if os.environ.get("STEWARD_DATABASE_URL"):
+        return make_store(cfg)
+    if cfg.store_path:
+        return make_store(replace(cfg, database_url=""))
+    return None
 
 
 class CalendarUnreadable(Exception):
@@ -106,18 +119,15 @@ class Runner:
                  contacts_loader=None) -> None:
         self.cfg = cfg
         self._now = now or (lambda: datetime.now(timezone.utc))   # injectable for tests
-<<<<<<< HEAD:src/steward/runner.py
-        self.store = make_store(cfg)
+        # The legacy remote store is optional: only the file-based CLI/dashboard
+        # configures it. The database-backed runtime passes its own kill switch and
+        # never publishes to it, keeping the DB/recorder path primary.
+        self.store = _legacy_store(cfg)
         self.kill = kill or KillSwitch(cfg, self.store)
-        secrets = known_secret_values(cfg.home)
-        self.audit = AuditLog(cfg.audit_path, secrets)
-=======
-        self.kill = kill or KillSwitch(cfg)
         if secrets is None:
             secrets = known_secret_values(cfg.home)
         self.secrets = secrets
         self.audit = audit if audit is not None else AuditLog(cfg.audit_path, secrets)
->>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/runner.py
         self.policy = Policy(cfg, self.audit, secrets)
         self.toolbox = toolbox if toolbox is not None else Toolbox(cfg)
         self.llm = llm or make_llm(cfg)
@@ -410,17 +420,13 @@ class Runner:
             "outcome": res.outcome, "reason": res.reason, "steps": res.steps,
             "input_tokens": res.usage.input_tokens, "output_tokens": res.usage.output_tokens,
             "cost_usd": res.cost_usd, "flags": [f.kind for f in res.flags]})
-<<<<<<< HEAD:src/steward/runner.py
-        self._write_trace(res)
-        self._publish(res)
-=======
         trace_doc = self._write_trace(res)
         if self.recorder:
             try:
                 self.recorder.finish(res, trace_doc)
             except Exception:  # noqa: BLE001
                 log.exception("run recorder finish failed")
->>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/runner.py
+        self._publish(res)
         return res
 
     def _build_trace(self, res: RunResult) -> dict:
@@ -431,17 +437,17 @@ class Runner:
                "cost_usd": res.cost_usd, "events": self.audit.events(res.run_id)}
         blob = json.dumps(doc, sort_keys=True, ensure_ascii=False)
         doc["integrity"] = {"sha256": hashlib.sha256(blob.encode()).hexdigest()}
-<<<<<<< HEAD:src/steward/runner.py
-        try:
+        return doc
+
+    def _write_trace(self, res: RunResult) -> dict:
+        doc = self._build_trace(res)
+        if self.write_trace_files:
             atomic_write(self.cfg.traces_dir / f"{res.run_id}.json",
                          json.dumps(doc, indent=1, ensure_ascii=False))
-        except OSError as e:
-            # The run already happened; a lost trace must not crash the watcher.
-            self.audit.append(res.run_id, "error",
-                              {"type": "trace_write", "msg": str(e)[:200]})
+        return doc
 
     def _publish(self, res: RunResult) -> None:
-        """Mirror the dashboard view to the shared store, if one is configured.
+        """Mirror the dashboard view to the legacy shared store, if one is configured.
         A store failure must never fail the run itself."""
         if self.store is None:
             return
@@ -452,16 +458,6 @@ class Runner:
         except Exception as e:                       # noqa: BLE001
             self.audit.append(res.run_id, "error",
                               {"type": "remote_publish", "msg": type(e).__name__})
-=======
-        return doc
-
-    def _write_trace(self, res: RunResult) -> dict:
-        doc = self._build_trace(res)
-        if self.write_trace_files:
-            atomic_write(self.cfg.traces_dir / f"{res.run_id}.json",
-                         json.dumps(doc, indent=1, ensure_ascii=False))
-        return doc
->>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/runner.py
 
     # ------------------------------------------------------------------
     def process_inbox(self) -> list[RunResult]:
