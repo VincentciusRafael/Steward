@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "backend" / "src" if (ROOT / "backend" / "src").is_dir() else ROOT / "src"))
 
 from steward.config import Config          # noqa: E402
 from steward.ics import read_calendar      # noqa: E402

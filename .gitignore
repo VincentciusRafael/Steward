@@ -1,4 +1,6 @@
 .env
+.env.local
+.env.*.local
 __pycache__/
 *.pyc
 .venv/
@@ -6,4 +8,12 @@ __pycache__/
 sandbox/
 state/
 audit/
+traces/
 KILL
+*.db
+*.sqlite3
+.pytest_cache/
+.vercel/
+node_modules/
+frontend/dist/
+frontend/.vite/

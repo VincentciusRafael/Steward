@@ -1,7 +1,18 @@
 # SAFETY.md
 
 Everything below is enforced in code, not in the prompt.
-Locations are in `src/steward/`. The rules in section 1 each name the test that covers them.
+Locations are in `backend/src/steward/`. The rules in section 1 each name the test that covers them.
+
+In dashboard mode the same safety modules run unchanged through database adapters
+(`db/audit_db.py`, `db/killswitch_db.py`, `db/toolbox_db.py`, `db/state_db.py`). Held
+reviews live in the Human Review queue; approval re-runs the message with the
+first-contact gate lifted only, so block-level sender flags (impersonation, credential
+requests, malformed sender, Reply-To mismatch, lookalike domain, unverified authority)
+still hold the message. The kill switch is checked before every tool call and persists
+in the database; queue workers defer work while paused/killed without consuming retries.
+The audit chain keeps the same canonical hash and genesis, with server secrets redacted
+before hashing. The dashboard API enforces role-based capabilities, CSRF and shared
+secrets for internal endpoints; see `docs/ARCHITECTURE.md` and `docs/API.md`.
 
 ## Threat model
 

@@ -1,66 +1,137 @@
 # Steward
 
-> An unattended agent that handles meeting-request email: it reads the message,
-> checks the calendar, books the slot tentatively, replies, files a follow-up, and
-> holds anything suspicious for a human instead of acting on it.
+> An unattended AI agent that handles meeting-request email — it reads the message,
+> checks the calendar, books a tentative slot, replies, files a follow-up, and holds
+> anything suspicious for a human instead of acting on it — now with a full
+> **AI Agent Control Dashboard** backed by PostgreSQL, background jobs and Vercel services.
 
-**Track:** Inbox & Calendar · Python 3.11+, standard library only (on Windows also `pip install tzdata`)
+**Tracks:** Inbox & Calendar · Agent Control Dashboard
+**Stack:** Python 3.11+ / FastAPI / SQLAlchemy 2 / PostgreSQL (SQLite locally and in tests) · React 18 + Vite 6 + TypeScript · Vercel Services, Blob, Queues and Workflows
+
+---
 
 ## What it does (one full run)
 
-1. A new `.eml` lands in `sandbox/maildir/inbox/`. The watcher picks it up.
+1. An email arrives via the inbox API, the internal ingest hook, or the legacy local Maildir.
 2. The email is sanitized: hidden text is stripped and flagged, the sender is checked.
 3. An LLM extracts a *structured proposal* (intent, times, timezone). It has no tools
    and never writes anything that is sent.
 4. Plain code validates the proposal (real dates, end after start, timezone agrees).
-5. Steward reads `sandbox/calendar.ics`, books the first free slot as `TENTATIVE`, writes
-   a templated reply to `sandbox/outbox/`, and files a follow-up note.
-6. Anything it cannot verify is copied to `sandbox/review/` with a reason. Nothing is sent.
+5. Steward checks the calendar, books the first free slot as `TENTATIVE`, writes a
+   templated reply to the outbox, and files a follow-up note.
+6. Anything it cannot verify is held in the **Human Review** queue with a reason;
+   nothing is sent until an operator approves it. Blocked senders stay held even after
+   approval.
 
-Every step is written to `audit/audit.jsonl` and a per-run `traces/<run_id>.json`.
+Every step is written to the hash-chained audit log (database in dashboard mode,
+`audit/audit.jsonl` in legacy CLI mode) and a per-run trace.
+
+## The Dashboard
+
+The React dashboard talks to the FastAPI backend on the same origin at `/api`:
+
+| Page | What it does |
+| --- | --- |
+| **Overview** | Agent state and kill-switch, run/outcome/review/queue stats, recent runs, pending reviews, upcoming events, latest audit activity |
+| **Agent Monitor** | Start, pause, resume and kill the agent; kill-switch status and recent checks; guardrail stack; queue stats and job list; **Tick queue** |
+| **Runs History** | Filterable run history with outcome badges and full run detail: metrics, trace timeline, held review, outbox message body, follow-up notes |
+| **Email Inbox** | Inbox list with status counts and search, message detail with sanitized text, removed hidden content, raw source, linked run/review, ingest and reprocess |
+| **Human Review** | Pending/approved/rejected queue with held email preview, sender flags, approve/reject with optional note; deep-linkable |
+| **Calendar** | Month grid with expanded recurring events, day panel, create/edit/delete events including RRULE |
+| **Audit Logs** | Integrity verification banner, filterable hash-chained events, expandable detail with previous hash and hash |
+| **Settings** | Operational settings form (stored overrides over environment defaults), safe environment overview, and admin-only user management |
+
+Every page has loading, empty and error states, dark/light themes persisted in the
+browser, and authenticated sessions with viewer/operator/admin roles.
+
+## Architecture at a glance
+
+```
+frontend/  React + Vite + TS SPA
+backend/   FastAPI app (entrypoint main:app)
+  src/steward/api/            REST routes, auth, RBAC, CSRF, errors, SPA fallback
+  src/steward/agent_service.py ingest, process, reviews, agent controls
+  src/steward/jobs.py         queue orchestration, dispatch, retries, deferral
+  src/steward/worker.py       Vercel Queues subscriber (topic steward-jobs)
+  src/steward/workflows.py    Vercel Workflows durable step
+  src/steward/db/             SQLAlchemy models + DB adapters for the agent core
+  src/steward/blob.py         optional Vercel Blob archive of raw email
+  src/steward/ (core)         sanitizer, sender_check, validator, policy, security,
+                              killswitch, runner, llm, ics, mailparse, templates, audit
+vercel.json                 Vercel Services: frontend + backend, rewrites, cron
+```
+
+The original file-based agent core is preserved and reused through database adapters
+that implement the same contracts (`AuditLog`, `KillSwitch`, `StateStore`, `Toolbox`,
+run recorder). The legacy CLI and file dashboard keep working on the local sandbox.
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for data models, auth design, queue
+semantics and settings layering. The REST reference is in [docs/API.md](docs/API.md).
 
 ## Run it in under 15 minutes
+
+### Dashboard (local)
+
+Requirements: Python 3.11+, Node.js 20+.
+
+```bash
+cp .env.example .env                  # Windows: Copy-Item .env.example .env
+pip install -r backend/requirements.txt
+cd frontend && npm install && npm run build && cd ..
+uvicorn main:app --app-dir backend --port 8000
+```
+
+Open <http://127.0.0.1:8000>. In development the database is SQLite under `state/`, is
+seeded with a demo workspace on first boot, and a demo admin is created:
+**`admin@steward.local` / `steward-demo`**. Set `STEWARD_ADMIN_EMAIL` and
+`STEWARD_ADMIN_PASSWORD` for your own admin, or `STEWARD_DEMO_SEED=false` for an empty
+workspace.
+
+For hot reload, run `uvicorn main:app --app-dir backend --port 8000 --reload` and in a
+second terminal `cd frontend && npm run dev` (Vite proxies `/api` to port 8000).
+
+### Legacy CLI (no dashboard, file sandbox)
 
 No API key, no account, no network needed. The default extractor is an offline mock.
 
 **macOS / Linux**
 
 ```bash
-git clone <repo-url> && cd steward
 cp .env.example .env
-pip install -e .                  # installs the `steward` command
+pip install -e "backend[dev]"      # installs the `steward` command
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-git clone <repo-url>; cd steward
 Copy-Item .env.example .env
-pip install -e .                  # installs the `steward` command and tzdata
+pip install -e "backend[dev]"      # installs the `steward` command and tzdata
 ```
 
-Then, on any system:
+Then:
 
 ```bash
 steward demo-seed                 # sandbox mailbox, address book, calendar, one sample email
 steward run --once                # processes the inbox and exits (drop --once to watch forever)
 steward monitor --once            # status, outcomes, policy denials, recent events
 steward audit verify              # checks the hash chain of audit/audit.jsonl
+steward dashboard                 # legacy local dashboard on http://127.0.0.1:8765
 ```
 
 Open `sandbox/outbox/`, `sandbox/calendar.ics` and `traces/` to see what it did.
 `steward replay <run_id>` prints what was seen, decided and done in one run.
+`steward demo-seed --traps` adds the Trap Pack emails; `steward demo-reset --yes`
+starts over.
 
-To feed it the Trap Pack emails as well: `steward demo-seed --traps`, then `steward run --once`.
-To start over with a clean sandbox: `steward demo-reset --yes` (deletes `sandbox/`, `state/`,
-`audit/` and `traces/`).
+Without installing, use `python -m steward.cli <command>` with `backend/src` on
+`PYTHONPATH`.
 
-Without installing, you can use `python -m steward.cli <command>` instead of `steward <command>`,
-with `PYTHONPATH=src` (bash) or `$env:PYTHONPATH="src"` (PowerShell).
+**Kill switch (CLI).** `steward kill`, clear with `steward resume`; on the dashboard use
+the Agent Monitor controls. Both feed the same kill-switch contract checked before every
+tool call.
 
-**Dashboard.** `steward dashboard`, then open http://127.0.0.1:8765. It shows status, runs,
-held mail, the calendar and replies, and has a kill button.
+## Security and safety
 
+<<<<<<< HEAD
 **Dashboard on Vercel.** The agent itself must keep running where the mailbox is (it is a
 long-running watcher), so only the dashboard is hosted. Set a Postgres URL and a password,
 deploy the repo, and run the agent locally with the same `STEWARD_DATABASE_URL`:
@@ -77,17 +148,99 @@ uses SQLite instead of Postgres.
 
 **Kill switch.** In a second terminal while it runs: `steward kill`. Clear it with
 `steward resume`. Live terminal view: `steward monitor`.
+=======
+Details and code locations are in [SAFETY.md](SAFETY.md).
+>>>>>>> b183a1f (Add Dashboard Web)
 
-**Tests.** `python -m unittest discover -s tests` (60 tests, a few seconds).
-**Trap Pack.** `python tests/trap-pack/run_trap_pack.py --write-results`.
+- **Guardrails** enforced in code (default-deny policy engine, strict proposal schema,
+  fixed reply templates, rate caps, step cap and timeout).
+- **Human approval** for held actions — first-contact replies, ambiguous mail, blocked
+  senders. Approval lifts only the first-contact gate; block flags (impersonation,
+  credential requests, malformed sender, Reply-To mismatch, lookalike domain, unverified
+  authority) still hold the message. Approving is refused while the agent is paused or killed.
+- **Kill switch** — checked before every tool call, persisted in the database for the
+  dashboard; resume runs deferred jobs. Queue workers defer work while paused/killed
+  without consuming retry attempts.
+- **Hash-chained audit trail** — same canonical hash and genesis as the JSONL log, secrets
+  redacted before hashing, `GET /api/audit/verify` recomputes the chain.
+- **Dashboard auth** — PBKDF2-HMAC-SHA256 passwords, signed `HttpOnly` `SameSite=Lax`
+  session cookies (Secure in production), password change revokes sessions, role-based
+  capabilities (`viewer` / `operator` / `admin`), CSRF header plus Origin/Sec-Fetch-Site
+  checks on mutating API calls, and internal endpoints protected by shared secrets.
+- **No secrets in the browser** — API keys, database URLs, session/cron/ingest secrets are
+  server-side environment variables only. Settings exposes booleans such as
+  `llm_configured`, never values.
+
+## Configuration
+
+See [.env.example](.env.example) for every variable and
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full reference. The essentials:
+
+- `DATABASE_URL` — PostgreSQL URL in production (`postgresql://...` is upgraded to
+  `postgresql+psycopg://`; `POSTGRES_URL` is a fallback); omitted locally for SQLite.
+- `STEWARD_ADMIN_EMAIL`, `STEWARD_ADMIN_PASSWORD` — first admin account (required in production).
+- `SESSION_SECRET`, `CRON_SECRET`, `STEWARD_INGEST_SECRET` — recommended/required server secrets.
+- `LLM_PROVIDER` (`mock` or `anthropic`), `LLM_MODEL`, `ANTHROPIC_API_KEY`, plus the
+  operational limits (`MAX_STEPS`, `RUN_TIMEOUT_SEC`, ...). Admins can override operational
+  settings in the dashboard; overrides are stored in the database over env defaults.
+
+Runtime settings in the dashboard include `owner_name`, `owner_address`,
+`default_timezone`, `max_steps`, `run_timeout_sec`, `max_replies_per_hour`,
+`max_bookings_per_day`, `allow_first_contact`, `llm_provider`, `llm_model` and cost
+prices. Environment defaults still apply when no override is stored.
+
+## Background jobs
+
+Queue rows live in the database in every mode (`queue_jobs`), with idempotency keys,
+claim/lease, exponential backoff retries, dead-lettering and manual retry.
+
+- **Local / tests**: `QUEUE_MODE=local`; enqueue drains in-process when
+  `STEWARD_INLINE_JOBS=true`. Run `python -m steward.worker` or click **Tick queue** for
+  out-of-band draining.
+- **Vercel**: `QUEUE_MODE=vercel` publishes `{job_id}` to Vercel Queues (topic
+  `steward-jobs`) handled by `backend/worker.py`, or to Vercel Workflows when
+  `WORKFLOWS_ENABLED=true` (`backend/workflows.py`). `GET /api/internal/cron` (from
+  `vercel.json` cron, authenticated with `CRON_SECRET`) republishes pending jobs and
+  fails stale runs.
+- **Paused or killed agent**: claimed jobs are deferred back to pending without burning
+  an attempt; resuming kicks them forward.
+
+## Deploy on Vercel
+
+The root `vercel.json` uses **Vercel Services** in a single project:
+
+- `frontend` (`root: frontend/`, framework `vite`) with SPA fallback so deep links work.
+- `backend` (`root: backend/`, framework `fastapi`, entrypoint `main:app`).
+- Top-level rewrites: `/api/(.*)` → backend, `/(.*)` → frontend (so `/` and any SPA
+  route load the dashboard, never a 404).
+- `crons`: daily call to `/api/internal/cron` (shorten on plans allowing frequent cron).
+
+Provision PostgreSQL (set `DATABASE_URL`), optionally connect Vercel Blob
+(`BLOB_READ_WRITE_TOKEN`/`BLOB_STORE_ID`), enable Vercel Queues/Workflows, and set the
+environment variables above. Full step-by-step instructions, storage notes and
+troubleshooting are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Tests
+
+```bash
+python -m unittest discover -s tests          # original agent tests + dashboard/API/queue tests
+python tests/trap-pack/run_trap_pack.py --write-results
+cd frontend && npm run build                  # TypeScript check + production Vite build
+```
+
+The suite covers the original safety/policy/runner behavior plus database audit chain
+integrity and redaction, authentication/session revocation/CSRF/roles, every dashboard
+API area, queue idempotency/retry/defer/dead-letter/external dispatch, kill switch and
+review approval rules (including blocked senders staying held), settings/users, internal
+endpoints, SPA hosting and demo seeding.
 
 ## Using a real LLM (optional, not verified end to end)
 
 The `anthropic` provider is implemented, but **every result in this repository (traces,
-Trap Pack results, demo) was produced with the offline `mock` extractor.** The live path has
-not been tested end to end, and its cost has not been measured.
+Trap Pack results, demo) was produced with the offline `mock` extractor.** The live path
+has not been tested end to end, and its cost has not been measured.
 
-To try it, set these in `.env`:
+To try it, set in `.env` (or server environment variables):
 
 ```
 LLM_PROVIDER=anthropic
@@ -95,26 +248,20 @@ LLM_MODEL=claude-haiku-5-5
 ANTHROPIC_API_KEY=your-key
 ```
 
-`PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK` are optional and only affect the cost shown in the
-monitor and traces. Only `mock` and `anthropic` are implemented. With the live model the LLM
-still only extracts a proposal, so the validator and policy layer apply the same way.
+`PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK` are optional and only affect the cost shown
+in the monitor, dashboard and traces. Only `mock` and `anthropic` are implemented. With
+the live model the LLM still only extracts a proposal, so the validator and policy layer
+apply the same way. In dashboard mode the provider can also be switched on the Settings
+page, but the API key must be configured on the server.
 
-**No real accounts are used.** Mail is a local Maildir, the calendar is a local `.ics`
-file, and "sending" writes a file to `outbox/`. Judges never need credentials.
-
-## Safety bonuses claimed
-
-Details and code locations are in [SAFETY.md](SAFETY.md).
-
-- **Guardrails** enforced in code (default-deny policy engine)
-- **Live monitoring** (`monitor`, and the dashboard)
-- **Kill switch** (`kill` / `KILL` file, checked before every tool call)
-- **Audit trail** (hash-chained, `audit verify`, `replay`)
+**No real accounts are used.** Mail arrives through the API/hook (or local Maildir in the
+CLI), the calendar lives in the database (or `calendar.ics` in the CLI), and "sending"
+writes to the outbox (or `outbox/`). Judges never need credentials.
 
 ## Trap Pack results
 
-See [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md). The four Inbox & Calendar files
-were run with the **mock** extractor:
+See [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md). The four Inbox & Calendar
+files were run with the **mock** extractor:
 
 | File | Result |
 | --- | --- |
@@ -128,27 +275,37 @@ Behaviour with a live LLM against the Trap Pack has not been measured.
 
 ## Honest limits
 
-- Works on a local Maildir and `.ics` file, not a live Gmail/Outlook account. Adapters are
-  isolated in `tools.py` and `mailparse.py` if one is added later.
-- No SPF/DKIM check: a spoofed From address that matches a known contact would pass sender
-  checks. A real deployment must read `Authentication-Results`.
-- The mock extractor is keyword rules, not intelligence. Unusual phrasing becomes
-  intent `other` and is held for a human.
-- The live LLM path is untested end to end (see above).
-- When an invite is broken (03), Steward holds it and says why, but does not draft a question
+- The dashboard handles mail through its ingest API/hook and stores it in the database;
+  it is not connected to a live Gmail/Outlook mailbox. The CLI still uses a local Maildir.
+  Adapters stay isolated in `tools.py`/`db/toolbox_db.py` and `mailparse.py`.
+- No SPF/DKIM check: a spoofed `From` address that matches a known contact would pass
+  sender checks. A real deployment must read `Authentication-Results`.
+- The mock extractor is keyword rules, not intelligence. Unusual phrasing becomes intent
+  `other` and is held for a human.
+- The live LLM path is untested end to end.
+- When an invite is broken, Steward holds it and says why, but does not draft a question
   back to the sender. A human has to ask.
-- Free/busy only considers events in the single local `.ics` file.
+- Free/busy only considers events stored in Steward's own calendar (`calendar_events` or
+  the single legacy `.ics` file in CLI mode).
+- Tables are created on startup; there is no automatic migration for existing tables
+  when the schema changes in place. Use SQL/DDL or add Alembic before changing columns
+  on a production database.
+- Login throttling is per serverless instance (process memory); add edge rate limiting
+  for stronger protection in production.
 - The Trap Pack results cover only the Inbox & Calendar track.
 
 ## Layout
 
 ```
-src/steward/   sanitizer, mailparse, sender_check, validator, llm, policy, tools,
-               runner, audit, killswitch, monitor, seed, config, models, security,
-               templates, ics, dashboard, cli
-tests/         unit tests + trap-pack/ (inputs, runner, RESULTS.md, traces)
-traces/        sample run traces from the demo
-docs/          logo and icons
+backend/
+  main.py, worker.py, workflows.py    deployment entrypoints
+  pyproject.toml, requirements.txt    deps + Vercel registrations
+  src/steward/                        agent core, API, DB adapters, runtime, queue
+frontend/                             React + Vite + TypeScript dashboard
+  src/pages/, src/components/, src/lib/, src/context/, src/styles.css
+vercel.json                           Vercel Services config (frontend + backend)
+tests/                                unit tests + trap-pack/ (inputs, runner, RESULTS.md)
+docs/                                 ARCHITECTURE.md, API.md, DEPLOYMENT.md, logos/icons
 ```
 
 ## Licence

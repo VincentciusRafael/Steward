@@ -1,0 +1,11 @@
+fastapi>=0.115
+uvicorn>=0.30
+sqlalchemy>=2.0
+pydantic>=2.7
+python-multipart>=0.0.9
+psycopg[binary]>=3.2
+tzdata
+vercel>=0.7
+vercel-queue>=0.1
+vercel-workflow>=0.1
+vercel-blob>=0.5

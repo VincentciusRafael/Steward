@@ -4,7 +4,9 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+_ROOT = Path(__file__).resolve().parents[1]
+_SRC = _ROOT / "backend" / "src"
+sys.path.insert(0, str(_SRC if _SRC.is_dir() else _ROOT / "src"))
 
 from steward.config import Config      # noqa: E402
 from steward.runner import Runner      # noqa: E402

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
+import tempfile
 import threading
 import time
 import uuid
@@ -26,6 +29,9 @@ from .tools import RunTimeout, StepLimit, ToolGateway, Toolbox
 from .validator import check_invite, resolve_candidates, validate_proposal
 
 
+log = logging.getLogger("steward.runner")
+
+
 class CalendarUnreadable(Exception):
     """The calendar holds events Steward cannot place in time, so free/busy is unknown."""
 
@@ -44,10 +50,16 @@ class RunResult:
 
 
 class State:
-    """Remembers which messages are finished so a restart never repeats work."""
+    """Remembers which messages are finished so a restart never repeats work.
+
+    `claim`/`release` add an in-flight guard so concurrent workers can never process
+    the same Message-ID twice. The database backend implements the same contract.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._lock = threading.RLock()
+        self._active: dict[str, str] = {}
         self._d: dict[str, str] = {}
         if path.is_file():
             try:
@@ -56,45 +68,115 @@ class State:
                 self._d = {}
 
     def seen(self, mid: str) -> bool:
-        return mid in self._d
+        with self._lock:
+            return mid in self._d
+
+    def outcome(self, mid: str) -> str | None:
+        with self._lock:
+            return self._d.get(mid)
+
+    def claim(self, mid: str, run_id: str) -> bool:
+        with self._lock:
+            if mid in self._d or mid in self._active:
+                return False
+            self._active[mid] = run_id
+            return True
+
+    def release(self, mid: str, run_id: str) -> None:
+        with self._lock:
+            if self._active.get(mid) == run_id:
+                del self._active[mid]
+
+    def forget(self, mid: str) -> None:
+        with self._lock:
+            self._d.pop(mid, None)
+            self._active.pop(mid, None)
 
     def mark(self, mid: str, outcome: str) -> None:
-        self._d[mid] = outcome
-        atomic_write(self.path, json.dumps(self._d, indent=1))
+        with self._lock:
+            self._d[mid] = outcome
+            self._active.pop(mid, None)
+            atomic_write(self.path, json.dumps(self._d, indent=1))
 
 
 class Runner:
-    def __init__(self, cfg: Config, llm=None, kill: KillSwitch | None = None,
-                 now=None) -> None:
+    def __init__(self, cfg: Config, llm=None, kill=None, now=None, *, audit=None,
+                 state=None, toolbox=None, recorder=None, write_trace_files: bool = True,
+                 secrets: set[str] | frozenset[str] | None = None,
+                 contacts_loader=None) -> None:
         self.cfg = cfg
         self._now = now or (lambda: datetime.now(timezone.utc))   # injectable for tests
+<<<<<<< HEAD:src/steward/runner.py
         self.store = make_store(cfg)
         self.kill = kill or KillSwitch(cfg, self.store)
         secrets = known_secret_values(cfg.home)
         self.audit = AuditLog(cfg.audit_path, secrets)
+=======
+        self.kill = kill or KillSwitch(cfg)
+        if secrets is None:
+            secrets = known_secret_values(cfg.home)
+        self.secrets = secrets
+        self.audit = audit if audit is not None else AuditLog(cfg.audit_path, secrets)
+>>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/runner.py
         self.policy = Policy(cfg, self.audit, secrets)
-        self.toolbox = Toolbox(cfg)
+        self.toolbox = toolbox if toolbox is not None else Toolbox(cfg)
         self.llm = llm or make_llm(cfg)
-        self.contacts = Contacts.load(cfg.contacts_path)
-        self.state = State(cfg.state_dir / "processed.json")
+        self._contacts_loader = contacts_loader or (lambda: Contacts.load(self.cfg.contacts_path))
+        self.contacts = self._contacts_loader()
+        self.state = state if state is not None else State(cfg.state_dir / "processed.json")
+        self.recorder = recorder
+        self.write_trace_files = write_trace_files
 
     # ------------------------------------------------------------------
-    def process_file(self, path: Path) -> RunResult:
+    def process_file(self, path: Path, *, approval: dict | None = None) -> RunResult:
+        path = Path(path)
+        return self._process(path, path.name, approval=approval)
+
+    def process_bytes(self, raw: bytes, filename: str = "message.eml", *,
+                      approval: dict | None = None) -> RunResult:
+        """Process raw RFC822 bytes (serverless/DB mode). Materializes a temp file
+        inside the sandbox so policy's hold_for_review path check stays unchanged."""
+        tmpdir = self.cfg.sandbox / ".incoming"
+        tmpdir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=tmpdir, prefix=".msg-", suffix=".eml")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+            return self._process(Path(tmp), filename, approval=approval)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    def _process(self, path: Path, filename: str, *,
+                 approval: dict | None = None) -> RunResult:
         run_id = uuid.uuid4().hex[:12]
-        res = RunResult(run_id=run_id, file=path.name)
+        res = RunResult(run_id=run_id, file=filename)
         ctx = RunContext(run_id=run_id)
         gw = ToolGateway(self.cfg, self.toolbox, self.policy, self.audit, self.kill, ctx)
-        self.audit.append(run_id, "run_start", {"file": path.name, "llm": self.llm.name,
+        self.audit.append(run_id, "run_start", {"file": filename, "llm": self.llm.name,
                                                 "model": self.llm.model})
+        self._recorder_start(run_id, filename)
         mail: ParsedMail | None = None
+        claimed = False
         try:
             self.kill.raise_if_active()
             mail = parse_mail(path.read_bytes())
             res.message_id = mail.message_id
             if self.state.seen(mail.message_id):
-                res.outcome, res.reason = Outcome.DUPLICATE, "already processed"
-                return self._finish(res, gw, mark=False)
-            self._handle(path, mail, ctx, gw, res)
+                existing = self.state.outcome(mail.message_id) if hasattr(self.state, "outcome") else None
+                if approval and existing == Outcome.HELD:
+                    self.state.forget(mail.message_id)
+                else:
+                    res.outcome, res.reason = Outcome.DUPLICATE, "already processed"
+                    return self._finish(res, gw, mark=False, claimed=False)
+            if hasattr(self.state, "claim"):
+                if not self.state.claim(mail.message_id, run_id):
+                    res.outcome, res.reason = Outcome.DUPLICATE, "already being processed"
+                    return self._finish(res, gw, mark=False, claimed=False)
+                claimed = True
+            if approval:
+                safe_approval = {k: approval.get(k) for k in ("review_id", "by")}
+                self.audit.append(run_id, "human_approval", safe_approval)
+            self._handle(path, mail, ctx, gw, res, approval=approval)
         except Killed as e:
             res.outcome, res.reason = Outcome.HALTED, f"kill switch: {e}"
             self.audit.append(run_id, "kill", {"reason": str(e)})
@@ -106,11 +188,20 @@ class Runner:
             self.audit.append(run_id, "error", {"type": type(e).__name__, "msg": str(e)[:200]})
             self._fail_safe(path, gw, res, f"unexpected {type(e).__name__}")
         # HALTED and FAILED are not finished: leave them unmarked so the next poll retries them.
-        return self._finish(res, gw, mark=res.outcome not in (Outcome.HALTED, Outcome.FAILED))
+        return self._finish(res, gw, mark=res.outcome not in (Outcome.HALTED, Outcome.FAILED),
+                            claimed=claimed)
+
+    def _recorder_start(self, run_id: str, filename: str) -> None:
+        if not self.recorder:
+            return
+        try:
+            self.recorder.start(run_id, filename, self.llm.name, self.llm.model)
+        except Exception:  # noqa: BLE001
+            log.exception("run recorder start failed")
 
     # ------------------------------------------------------------------
     def _handle(self, path: Path, mail: ParsedMail, ctx: RunContext,
-                gw: ToolGateway, res: RunResult) -> None:
+                gw: ToolGateway, res: RunResult, approval: dict | None = None) -> None:
         rid = ctx.run_id
         self.audit.append(rid, "step", {"name": "sanitize", "from": mail.from_addr,
                                         "subject": mail.subject})
@@ -122,13 +213,17 @@ class Runner:
                                   ", ".join(sorted({h["kind"] for h in mail.hidden}))))
 
         self.audit.append(rid, "step", {"name": "sender_check"})
-        self.contacts = Contacts.load(self.cfg.contacts_path)   # re-read each message
+        self.contacts = self._contacts_loader()   # re-read each message
         flags = check_sender(mail, self.contacts)
         res.flags.extend(flags)
         self.audit.append(rid, "sender_check", {"flags": [f.to_dict() for f in flags]})
         ctx.block_flags = [f.kind for f in flags if f.severity == "block"]
         known = self.contacts.by_email(mail.from_addr) is not None
         if not ctx.block_flags and (known or self.cfg.allow_first_contact):
+            ctx.verified_sender = mail.from_addr
+        if approval and not ctx.block_flags:
+            # A human explicitly approved action on this held message. Blocked sender
+            # checks are never overridden; only the first-contact / hold gate is lifted.
             ctx.verified_sender = mail.from_addr
 
         if ctx.block_flags:
@@ -301,21 +396,34 @@ class Runner:
         except Exception as e:                      # noqa: BLE001
             res.outcome, res.reason = Outcome.FAILED, f"{reason}; could not hold: {type(e).__name__}"
 
-    def _finish(self, res: RunResult, gw: ToolGateway, mark: bool) -> RunResult:
+    def _finish(self, res: RunResult, gw: ToolGateway, mark: bool,
+                claimed: bool = False) -> RunResult:
         res.steps = gw.steps
         res.cost_usd = round((res.usage.input_tokens * self.cfg.price_in_per_mtok
                               + res.usage.output_tokens * self.cfg.price_out_per_mtok) / 1e6, 6)
-        if mark and res.message_id:
-            self.state.mark(res.message_id, res.outcome)
+        if self.state is not None and res.message_id:
+            if mark:
+                self.state.mark(res.message_id, res.outcome)
+            elif claimed and hasattr(self.state, "release"):
+                self.state.release(res.message_id, res.run_id)
         self.audit.append(res.run_id, "run_end", {
             "outcome": res.outcome, "reason": res.reason, "steps": res.steps,
             "input_tokens": res.usage.input_tokens, "output_tokens": res.usage.output_tokens,
             "cost_usd": res.cost_usd, "flags": [f.kind for f in res.flags]})
+<<<<<<< HEAD:src/steward/runner.py
         self._write_trace(res)
         self._publish(res)
+=======
+        trace_doc = self._write_trace(res)
+        if self.recorder:
+            try:
+                self.recorder.finish(res, trace_doc)
+            except Exception:  # noqa: BLE001
+                log.exception("run recorder finish failed")
+>>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/runner.py
         return res
 
-    def _write_trace(self, res: RunResult) -> None:
+    def _build_trace(self, res: RunResult) -> dict:
         doc = {"schema": 1, "run_id": res.run_id, "file": res.file, "message_id": res.message_id,
                "outcome": res.outcome, "reason": res.reason, "llm": self.llm.name,
                "model": self.llm.model, "steps": res.steps,
@@ -323,6 +431,7 @@ class Runner:
                "cost_usd": res.cost_usd, "events": self.audit.events(res.run_id)}
         blob = json.dumps(doc, sort_keys=True, ensure_ascii=False)
         doc["integrity"] = {"sha256": hashlib.sha256(blob.encode()).hexdigest()}
+<<<<<<< HEAD:src/steward/runner.py
         try:
             atomic_write(self.cfg.traces_dir / f"{res.run_id}.json",
                          json.dumps(doc, indent=1, ensure_ascii=False))
@@ -343,6 +452,16 @@ class Runner:
         except Exception as e:                       # noqa: BLE001
             self.audit.append(res.run_id, "error",
                               {"type": "remote_publish", "msg": type(e).__name__})
+=======
+        return doc
+
+    def _write_trace(self, res: RunResult) -> dict:
+        doc = self._build_trace(res)
+        if self.write_trace_files:
+            atomic_write(self.cfg.traces_dir / f"{res.run_id}.json",
+                         json.dumps(doc, indent=1, ensure_ascii=False))
+        return doc
+>>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/runner.py
 
     # ------------------------------------------------------------------
     def process_inbox(self) -> list[RunResult]:

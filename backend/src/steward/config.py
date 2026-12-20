@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 
@@ -21,6 +21,14 @@ def load_dotenv(path: Path) -> None:
 
 def _bool(name: str, default: bool) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes")
+
+
+def _default_database_url(home: Path) -> str:
+    explicit = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+                or os.environ.get("POSTGRES_PRISMA_URL"))
+    if explicit:
+        return explicit
+    return f"sqlite:///{(home / 'state' / 'steward.db').as_posix()}"
 
 
 @dataclass(frozen=True)
@@ -45,12 +53,42 @@ class Config:
     store_path: Path | None = None
     dashboard_token: str = field(default="", repr=False)
 
+    # --- dashboard / database / Vercel ------------------------------------
+    database_url: str = "sqlite:///./state/steward.db"
+    session_secret: str = field(default="", repr=False)
+    cron_secret: str = field(default="", repr=False)
+    ingest_secret: str = field(default="", repr=False)
+    admin_email: str = ""
+    admin_password: str = field(default="", repr=False)
+    steward_env: str = "development"
+    session_ttl_sec: int = 60 * 60 * 24 * 7
+    cookie_secure: bool = False
+    queue_mode: str = "local"           # local | vercel
+    queue_topic: str = "steward-jobs"
+    inline_jobs: bool = False
+    workflows_enabled: bool = False
+    blob_enabled: bool = False
+    blob_access: str = "private"
+    demo_seed: bool = True
+    frontend_dist: str = ""
+
     @classmethod
     def load(cls, home: str | Path | None = None) -> "Config":
-        home_path = Path(home or os.environ.get("STEWARD_HOME", ".")).resolve()
+        raw_home = home or os.environ.get("STEWARD_HOME")
+        if not raw_home:
+            raw_home = "/tmp/steward" if os.environ.get("VERCEL") else "."
+        home_path = Path(raw_home).resolve()
         load_dotenv(home_path / ".env")
+        load_dotenv(home_path / ".env.local")
         e = os.environ.get
+<<<<<<< HEAD:src/steward/config.py
         store_path = e("STEWARD_STORE_PATH", "").strip()
+=======
+        on_vercel = bool(e("VERCEL"))
+        steward_env = e("STEWARD_ENV", "production" if on_vercel else "development").strip().lower()
+        queue_mode = e("QUEUE_MODE", "vercel" if on_vercel else "local").strip().lower()
+        blob_access = e("BLOB_ACCESS", "private").strip().lower()
+>>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/config.py
         return cls(
             home=home_path,
             llm_provider=e("LLM_PROVIDER", "mock").strip().lower(),
@@ -68,10 +106,44 @@ class Config:
             poll_sec=float(e("POLL_SEC", "2")),
             price_in_per_mtok=float(e("PRICE_IN_PER_MTOK", "0")),
             price_out_per_mtok=float(e("PRICE_OUT_PER_MTOK", "0")),
+<<<<<<< HEAD:src/steward/config.py
             database_url=e("STEWARD_DATABASE_URL", "").strip(),
             store_path=Path(store_path) if store_path else None,
             dashboard_token=e("STEWARD_DASHBOARD_TOKEN", "").strip(),
+=======
+            database_url=_default_database_url(home_path),
+            session_secret=e("SESSION_SECRET", ""),
+            cron_secret=e("CRON_SECRET", ""),
+            ingest_secret=e("STEWARD_INGEST_SECRET", ""),
+            admin_email=e("STEWARD_ADMIN_EMAIL", "").strip().lower(),
+            admin_password=e("STEWARD_ADMIN_PASSWORD", ""),
+            steward_env=steward_env,
+            session_ttl_sec=int(e("SESSION_TTL_SEC", str(60 * 60 * 24 * 7))),
+            cookie_secure=_bool("COOKIE_SECURE", steward_env == "production"),
+            queue_mode=queue_mode,
+            queue_topic=e("STEWARD_QUEUE_TOPIC", "steward-jobs"),
+            inline_jobs=_bool("STEWARD_INLINE_JOBS", queue_mode != "vercel"),
+            workflows_enabled=_bool("WORKFLOWS_ENABLED", False),
+            blob_enabled=_bool(
+                "BLOB_ENABLED",
+                bool(e("BLOB_READ_WRITE_TOKEN") or (on_vercel and e("BLOB_STORE_ID"))),
+            ),
+            blob_access=blob_access,
+            demo_seed=_bool("STEWARD_DEMO_SEED", steward_env != "production"),
+            frontend_dist=e("STEWARD_FRONTEND_DIST", ""),
+>>>>>>> b183a1f (Add Dashboard Web):backend/src/steward/config.py
         )
+
+    def with_overrides(self, **changes) -> "Config":
+        """Return a copy with operational settings overridden (never mutates)."""
+        allowed = {
+            "llm_provider", "llm_model", "llm_timeout_sec", "owner_name", "owner_address",
+            "default_timezone", "max_steps", "run_timeout_sec", "max_replies_per_hour",
+            "max_bookings_per_day", "allow_first_contact", "poll_sec",
+            "price_in_per_mtok", "price_out_per_mtok", "inline_jobs", "queue_mode",
+            "workflows_enabled",
+        }
+        return replace(self, **{k: v for k, v in changes.items() if k in allowed})
 
     # --- sandbox layout -------------------------------------------------
     @property
@@ -100,3 +172,5 @@ class Config:
     def state_dir(self) -> Path: return self.home / "state"
     @property
     def kill_file(self) -> Path: return self.home / "KILL"
+    @property
+    def local_db_path(self) -> Path: return self.home / "state" / "steward.db"
