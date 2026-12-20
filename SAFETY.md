@@ -87,7 +87,9 @@ the Trap Pack has not been measured, so we make no claim about it.
 
 ## Known gaps (be honest)
 
-- No SPF/DKIM verification: a perfectly spoofed address of a known contact would pass.
+- SPF/DKIM/DMARC are parsed from the receiving MTA's `Authentication-Results` header and an
+  explicit failure holds the message, but the authserv-id is not pinned: a deployment should
+  terminate mail at a trusted MTA that prepends the header.
 - Lookalike detection compares only the brand prefix of a domain (the part before the first
   dot or hyphen); homoglyphs are not handled.
 - Steward trusts `contacts.toml`. Anyone who can edit it can widen who gets replies.

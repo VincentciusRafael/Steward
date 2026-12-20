@@ -15,7 +15,7 @@ from steward.api.app import create_app
 from steward.runtime import (DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD, Runtime)
 
 ADMIN_CAPS = {"read": True, "control": True, "review": True, "inbox": True,
-              "calendar": True, "settings": True, "users": True}
+              "calendar": True, "integrations": True, "settings": True, "users": True}
 
 
 class DemoSeedApiTests(ApiCase):

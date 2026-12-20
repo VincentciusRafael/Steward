@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from api_helpers import (ADMIN_EMAIL, ADMIN_PASSWORD, CRON_SECRET, CSRF_HEADER,
                          INGEST_SECRET, OPERATOR_EMAIL, OPERATOR_PASSWORD,
-                         SESSION_SECRET, ApiCase, eml)
+                         SESSION_SECRET, VIEWER_EMAIL, VIEWER_PASSWORD, ApiCase, eml)
 
 from steward.audit import GENESIS, _hash
 from steward.db.models import AuditEvent, ProcessedMessage
@@ -494,7 +494,7 @@ class ReviewApiTests(ApiCase):
         detail = self.get(f"/api/reviews/{rid}", client=operator)
         self.assertEqual(detail.status_code, 200)
         d = detail.json()
-        self.assertEqual(set(d), {"review", "inbound", "run", "resolution_run"})
+        self.assertEqual(set(d), {"review", "inbound", "run", "resolution_run", "actions"})
         self.assertEqual(d["review"]["id"], rid)
         self.assertIn("haven't met yet", d["review"]["email"]["visible_text"])
         self.assertEqual(d["inbound"]["id"], held_id)
@@ -671,6 +671,65 @@ class ReviewApiTests(ApiCase):
         self.assertTrue(approved.json()["resolved"])
         self.assertEqual(approved.json()["result"]["outcome"], "booked")
         self.assertEqual(self.get("/api/runs").json()["total"], 2)
+
+    def test_modify_comment_escalate_flow(self):
+        created = self._ingest(first_contact_email(mid="<review-mod@lumenlabs.example>"))
+        rid = self._review_of(created["id"])["id"]
+        detail = self.get(f"/api/reviews/{rid}").json()
+        self.assertIsNone(detail["review"]["draft"])
+        self.assertEqual(detail["actions"], [])
+
+        # A comment is recorded without changing the decision.
+        commented = self.post(f"/api/reviews/{rid}/comment", json={"note": "Checking with the team."})
+        self.assertEqual(commented.status_code, 200, commented.text)
+        self.assertEqual(commented.json()["review"]["status"], "pending")
+        self.assertEqual([a["action"] for a in commented.json()["actions"]], ["comment"])
+        self.assertEqual(self.post(f"/api/reviews/{rid}/comment", json={"note": ""}).status_code, 422)
+
+        # Modify validates the draft before storing it.
+        bad = self.post(f"/api/reviews/{rid}/modify", json={"slot_start": "2026-12-01T10:00:00"})
+        self.assertEqual(bad.status_code, 422)
+        self.assertEqual(bad.json()["error"]["code"], "invalid_review")
+        modified = self.post(f"/api/reviews/{rid}/modify", json={
+            "reply_body": "Happy to meet. Confirming the tentative slot.",
+            "slot_start": "2026-12-01T10:00:00+00:00",
+            "slot_end": "2026-12-01T10:30:00+00:00",
+            "note": "Picked a slot",
+        })
+        self.assertEqual(modified.status_code, 200, modified.text)
+        self.assertEqual(modified.json()["review"]["draft"]["slot_start"],
+                         "2026-12-01T10:00:00+00:00")
+
+        # Approval applies the operator's slot and reply body.
+        approved = self.post(f"/api/reviews/{rid}/approve")
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertTrue(approved.json()["resolved"])
+        run_id = approved.json()["result"]["run_id"]
+        run_detail = self.get(f"/api/runs/{run_id}").json()
+        self.assertEqual(run_detail["outbox"][0]["body"],
+                         "Happy to meet. Confirming the tentative slot.")
+        self.assertEqual(len(run_detail["outbox"]), 1)
+        events = self.get("/api/calendar").json()["items"]
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["start"].startswith("2026-12-01T10:00"))
+        actions = self.get(f"/api/reviews/{rid}").json()["actions"]
+        self.assertEqual([a["action"] for a in actions], ["comment", "modify", "approve"])
+
+        # Escalation is terminal and keeps the message held.
+        second = self._ingest(first_contact_email(mid="<review-esc@lumenlabs.example>"))
+        rid2 = self._review_of(second["id"])["id"]
+        escalated = self.post(f"/api/reviews/{rid2}/escalate", json={"note": "Needs an admin"})
+        self.assertEqual(escalated.status_code, 200, escalated.text)
+        self.assertEqual(escalated.json()["review"]["status"], "escalated")
+        self.assertEqual(escalated.json()["review"]["reviewed_by"], ADMIN_EMAIL)
+        self.assertEqual(self.post(f"/api/reviews/{rid2}/approve").status_code, 409)
+        self.assertEqual(self.get("/api/reviews?status=escalated").json()["total"], 1)
+
+        # Viewers can read but not act.
+        self.create_user(VIEWER_EMAIL, VIEWER_PASSWORD, "viewer")
+        viewer = self.client_for(VIEWER_EMAIL, VIEWER_PASSWORD)
+        self.assertEqual(self.post(f"/api/reviews/{rid}/comment", client=viewer,
+                                   json={"note": "x"}).status_code, 403)
 
 
 class RunsAuditCalendarApiTests(ApiCase):

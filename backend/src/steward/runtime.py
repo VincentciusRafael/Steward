@@ -60,13 +60,16 @@ class Runtime:
         self._llm_override = llm
         self._bootstrapped = False
         self._bootstrap_lock = threading.Lock()
+        self._integrations = None
+        self._integrations_lock = threading.Lock()
         self.demo_admin = False
         # Resolving this early keeps a stable signing secret across serverless instances,
         # and adds it to the redaction set so it can never leak into audit data.
         self.session_secret = resolve_session_secret(cfg, self.db)
         secrets = {v for v in (
             cfg.anthropic_api_key, cfg.session_secret, cfg.cron_secret, cfg.ingest_secret,
-            cfg.admin_password, self.session_secret,
+            cfg.admin_password, self.session_secret, cfg.google_client_secret,
+            cfg.microsoft_client_secret, cfg.token_encryption_key,
         ) if v and len(v) >= 8}
         secrets |= known_secret_values(cfg.home)
         self.secret_values: frozenset[str] = frozenset(secrets)
@@ -100,6 +103,21 @@ class Runtime:
             log.warning("LLM unavailable, runs will fail safe: %s", e)
             return UnavailableLLM(cfg.llm_provider, cfg.llm_model, str(e))
 
+    def integrations(self):
+        """Mail/calendar adapters for this runtime (built once, safe to share)."""
+        if self._integrations is None:
+            with self._integrations_lock:
+                if self._integrations is None:
+                    from .integrations.factory import build_integrations
+                    self._integrations = build_integrations(
+                        self.cfg, self.db,
+                        key_material=self.cfg.token_encryption_key or self.session_secret)
+        return self._integrations
+
+    def token_key_material(self) -> str:
+        """Key used to encrypt OAuth tokens at rest (never exposed by the API)."""
+        return (self.cfg.token_encryption_key or self.session_secret or "").strip()
+
     def make_runner(self, cfg: Config | None = None) -> Runner:
         eff = cfg or self.effective_cfg()
         return Runner(
@@ -109,7 +127,8 @@ class Runtime:
             now=self._clock,
             audit=self.audit,
             state=DatabaseState(self.db),
-            toolbox=DatabaseToolbox(eff, self.db, self.blob),
+            toolbox=DatabaseToolbox(eff, self.db, self.blob,
+                                    integrations=self.integrations()),
             recorder=DatabaseRunRecorder(self.db),
             write_trace_files=False,
             secrets=self.secret_values,

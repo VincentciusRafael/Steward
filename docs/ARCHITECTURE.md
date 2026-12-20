@@ -82,6 +82,47 @@ development and tests; PostgreSQL is the production primary. Schema creation hap
 | `review_items` | Human review queue: reason, flags, held raw email, decision, resolution run |
 | `contacts` | Address book used by `sender_check` |
 | `queue_jobs` | Durable job queue: type, payload, idempotency key, attempts, lease, backoff, result, publish state |
+| `oauth_credentials` | Encrypted OAuth access/refresh tokens per provider + mailbox, expiry, scopes, status |
+
+## Integration ports (mail and calendar)
+
+The agent never talks to a mail or calendar vendor directly. `backend/src/steward/integrations/`
+defines provider-agnostic ports (`MailSource`, `MailSender`, `CalendarProvider`) and value
+objects (`InboundMail`, `OutboundMail`, `CalendarEventData`, `BusyBlock`).
+
+| Adapter | Mail | Calendar | Notes |
+| --- | --- | --- | --- |
+| `sandbox` | Maildir/outbox | Steward DB (RRULE expanded) | Default; no credentials |
+| `gmail` | Gmail API | — | OAuth 2.0, raw RFC822 fetch, `messages.send` |
+| `google` | — | Google Calendar API | events CRUD + `freeBusy` |
+| `microsoft` | Microsoft Graph mail | Microsoft Graph calendar | `sendMail`, MIME `$value`, `calendarView`, events CRUD |
+
+`MAIL_PROVIDER` and `CALENDAR_PROVIDER` select adapters (aliases: `google`/`gmail`,
+`outlook`/`graph`/`microsoft`). An unknown provider fails explicitly rather than silently
+falling back to the sandbox.
+
+OAuth tokens live in `oauth_credentials` (one row per provider + mailbox), encrypted with
+AES-256-GCM (`integrations/crypto.py`). The key is `STEWARD_TOKEN_ENCRYPTION_KEY`, falling back
+to the resolved session secret. Access tokens are refreshed on demand and the refreshed value
+is persisted; a revoked grant marks the row `error` and the next call fails with a clear
+"reconnect" message. The OAuth callback uses a signed, expiring `state` (HMAC with the session
+secret) in addition to the browser session cookie.
+
+Mail pulled from a provider (`POST /api/integrations/mail/sync`, or the cron endpoint) is fed
+through the normal ingest path: sanitization, sender verification, dedupe by `Message-ID`, then
+the durable queue. Replies are sent through the provider only inside the policy-gated
+`reply_write` tool, after human approval when the run was held. Calendar availability and
+bookings use the configured provider so the agent sees the real calendar. Policy and human
+approval gate every side effect, whichever adapter is configured.
+
+## Migrations
+
+New installations get their schema from `Base.metadata.create_all` at startup. Existing
+databases are versioned with Alembic (`backend/migrations`; baseline `e165c74b14d6`, OAuth
+credentials `7c2a9d4f1b6e`). `python -m alembic upgrade head` applies migrations and
+`python -m alembic check` verifies the models and migrations agree. Upgrade, downgrade and
+re-upgrade are exercised against SQLite before release; PostgreSQL is the production target.
+Run it from `backend/` with `DATABASE_URL` set.
 
 ## Request and agent flow
 
@@ -98,12 +139,22 @@ development and tests; PostgreSQL is the production primary. Schema creation hap
    policy-gated tools to book tentative events, write replies to outbox, or hold the
    message in the review queue.
 4. If the message is held, the origin is re-run only when a human approves or rejects it
-   in Human Review. Approval passes `{"review_id", "by"}` into the runner: it lifts the
-   first-contact gate only, never block-level sender flags (impersonation, credential
+   in Human Review. Approval passes `{"review_id", "by", "draft"}` into the runner: it lifts
+   the first-contact gate only, never block-level sender flags (impersonation, credential
    requests, malformed sender, Reply-To mismatch, lookalike domain, unverified authority).
    A blocked sender stays held after approval. Approval is refused with `409` while the
-   agent is paused or killed.
+   agent is paused or killed. An operator can first store a **modify** draft (reply body
+   and/or slot); on approval the slot is still checked against the calendar, the clock and
+   the policy engine, and the reply still goes only to the verified sender.
 5. Rejection marks the review and the held inbound message as rejected without re-running.
+   **Comment** records a note without changing the decision; **Escalate** moves the item out
+   of the pending queue (`escalated`) while the message stays held. Every decision
+   (approve/reject/modify/comment/escalate) is written to `review_actions`, the audit chain
+   and the UI history.
+
+The LLM adapter can be a fallback chain (`LLM_FALLBACK`): each model is tried in order only
+when the previous one raises an `LLMError`; the returned proposal is still schema-validated
+and policy-checked exactly the same way.
 
 ## Authentication and authorization
 
@@ -121,7 +172,7 @@ development and tests; PostgreSQL is the production primary. Schema creation hap
   | --- | --- | --- | --- |
   | `read` (dashboard, runs, audit, inbox, reviews, calendar, settings view, jobs view) | yes | yes | yes |
   | `control` (agent start/stop/resume/kill, kill-switch, queue tick) | — | yes | yes |
-  | `review` (approve/reject held mail) | — | yes | yes |
+  | `review` (approve/reject/modify/comment/escalate held mail) | — | yes | yes |
   | `inbox` (ingest, reprocess) | — | yes | yes |
   | `calendar` (create/update/delete) | — | yes | yes |
   | `settings` (update operational settings) | — | — | yes |

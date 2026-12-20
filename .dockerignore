@@ -1,0 +1,25 @@
+# Keep the build context small and never copy local state or secrets into the image.
+.git
+.github
+.venv
+__pycache__
+*.pyc
+*.egg-info
+node_modules
+frontend/node_modules
+frontend/dist
+frontend/.vite
+sandbox
+state
+audit
+traces
+.workflow-data
+.env
+.env.local
+.env.*.local
+KILL
+*.db
+*.sqlite3
+.pytest_cache
+tests/trap-pack/traces
+docs/*.png

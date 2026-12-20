@@ -1,0 +1,45 @@
+# Local production-like stack: PostgreSQL + the Steward image.
+#   cp .env.example .env    # set STEWARD_ADMIN_EMAIL / STEWARD_ADMIN_PASSWORD / SESSION_SECRET
+#   docker compose up --build
+# Then open http://127.0.0.1:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: steward
+      POSTGRES_PASSWORD: steward
+      POSTGRES_DB: steward
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U steward -d steward"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  steward:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://steward:steward@db:5432/steward
+      STEWARD_ENV: production
+      COOKIE_SECURE: "false"          # set true behind HTTPS
+      QUEUE_MODE: local
+      STEWARD_INLINE_JOBS: "true"
+      STEWARD_ADMIN_EMAIL: ${STEWARD_ADMIN_EMAIL:-admin@steward.local}
+      STEWARD_ADMIN_PASSWORD: ${STEWARD_ADMIN_PASSWORD:-change-me-please}
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-to-32-random-characters}
+      CRON_SECRET: ${CRON_SECRET:-}
+      STEWARD_INGEST_SECRET: ${STEWARD_INGEST_SECRET:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - stewarddata:/data
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  stewarddata:

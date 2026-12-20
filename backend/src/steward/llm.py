@@ -164,10 +164,10 @@ class MockLLM:
 class AnthropicLLM:
     name = "anthropic"
 
-    def __init__(self, cfg: Config) -> None:
+    def __init__(self, cfg: Config, model: str | None = None) -> None:
         if not cfg.anthropic_api_key:
             raise LLMError("ANTHROPIC_API_KEY is not set")
-        self.model = cfg.llm_model
+        self.model = model or cfg.llm_model
         self._key = cfg.anthropic_api_key
         self._timeout = cfg.llm_timeout_sec
 
@@ -212,9 +212,59 @@ def parse_json_object(text: str) -> dict:
     return obj
 
 
-def make_llm(cfg: Config):
-    if cfg.llm_provider == "mock":
+class FallbackLLM:
+    """Tries each model in order. Falls through only on LLMError (transport, timeout,
+    unparseable output); the runner still validates the returned proposal."""
+
+    def __init__(self, providers: list) -> None:
+        if not providers:
+            raise LLMError("fallback chain is empty")
+        self.providers = list(providers)
+        self.name = "+".join(p.name for p in self.providers)
+        self.model = "+".join(p.model for p in self.providers)
+        self.last_error = ""
+
+    def extract(self, req: ExtractRequest) -> tuple[dict, Usage]:
+        errors: list[str] = []
+        for provider in self.providers:
+            try:
+                return provider.extract(req)
+            except LLMError as e:
+                errors.append(f"{provider.name}: {e}")
+        self.last_error = "; ".join(errors)
+        raise LLMError(f"all models failed: {self.last_error}")
+
+
+def _build_one(cfg: Config, provider: str, model: str | None):
+    if provider == "mock":
         return MockLLM()
-    if cfg.llm_provider == "anthropic":
-        return AnthropicLLM(cfg)
-    raise LLMError(f"unsupported LLM_PROVIDER {cfg.llm_provider!r} (use mock or anthropic)")
+    if provider == "anthropic":
+        return AnthropicLLM(cfg, model)
+    raise LLMError(f"unsupported LLM provider {provider!r} (use mock or anthropic)")
+
+
+def _parse_fallback(spec: str) -> list[tuple[str, str | None]]:
+    out: list[tuple[str, str | None]] = []
+    for item in (spec or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        provider, _, model = item.partition(":")
+        out.append((provider.strip().lower(), model.strip() or None))
+    return out
+
+
+def make_llm(cfg: Config):
+    primary = _build_one(cfg, cfg.llm_provider, cfg.llm_model)
+    chain = [primary]
+    for provider, model in _parse_fallback(cfg.llm_fallback):
+        if provider == cfg.llm_provider and (model or cfg.llm_model) == primary.model:
+            continue                                   # never try the same model twice
+        try:
+            candidate = _build_one(cfg, provider, model)
+        except LLMError:
+            continue                                   # an unavailable fallback is skipped
+        if any(p.name == candidate.name and p.model == candidate.model for p in chain):
+            continue
+        chain.append(candidate)
+    return chain[0] if len(chain) == 1 else FallbackLLM(chain)

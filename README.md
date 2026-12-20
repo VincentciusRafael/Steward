@@ -36,7 +36,7 @@ The React dashboard talks to the FastAPI backend on the same origin at `/api`:
 | **Agent Monitor** | Start, pause, resume and kill the agent; kill-switch status and recent checks; guardrail stack; queue stats and job list; **Tick queue** |
 | **Runs History** | Filterable run history with outcome badges and full run detail: metrics, trace timeline, held review, outbox message body, follow-up notes |
 | **Email Inbox** | Inbox list with status counts and search, message detail with sanitized text, removed hidden content, raw source, linked run/review, ingest and reprocess |
-| **Human Review** | Pending/approved/rejected queue with held email preview, sender flags, approve/reject with optional note; deep-linkable |
+| **Human Review** | Pending/approved/rejected/escalated queue with held email preview, sender flags; approve, reject, modify (reply body and slot draft), comment and escalate; activity history; deep-linkable |
 | **Calendar** | Month grid with expanded recurring events, day panel, create/edit/delete events including RRULE |
 | **Audit Logs** | Integrity verification banner, filterable hash-chained events, expandable detail with previous hash and hash |
 | **Settings** | Operational settings form (stored overrides over environment defaults), safe environment overview, and admin-only user management |
@@ -164,9 +164,15 @@ See [.env.example](.env.example) for every variable and
 - `STEWARD_SIGNUP_MODE` (`closed` or `open`), `STEWARD_SIGNUP_ROLE` (`viewer` or
   `operator`) — optional self-service account creation from the login page.
 - `SESSION_SECRET`, `CRON_SECRET`, `STEWARD_INGEST_SECRET` — recommended/required server secrets.
-- `LLM_PROVIDER` (`mock` or `anthropic`), `LLM_MODEL`, `ANTHROPIC_API_KEY`, plus the
+- `LLM_PROVIDER` (`mock` or `anthropic`), `LLM_MODEL`, `LLM_FALLBACK` (comma list of
+  `provider[:model]` tried when the primary errors), `ANTHROPIC_API_KEY`, plus the
   operational limits (`MAX_STEPS`, `RUN_TIMEOUT_SEC`, ...). Admins can override operational
   settings in the dashboard; overrides are stored in the database over env defaults.
+- `MAIL_PROVIDER` (`sandbox`, `gmail`, `microsoft`) and `CALENDAR_PROVIDER` (`sandbox`,
+  `google`, `microsoft`) plus `GOOGLE_CLIENT_ID/SECRET`, `MICROSOFT_CLIENT_ID/SECRET/TENANT`,
+  `STEWARD_PUBLIC_URL` and `STEWARD_TOKEN_ENCRYPTION_KEY` for real mailboxes and calendars.
+  Connect providers in **Settings → Integrations**; OAuth tokens are encrypted at rest and
+  never sent to the browser. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#mail-and-calendar-providers-oauth).
 
 Runtime settings in the dashboard include `owner_name`, `owner_address`,
 `default_timezone`, `max_steps`, `run_timeout_sec`, `max_replies_per_hour`,
@@ -209,14 +215,19 @@ troubleshooting are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 ```bash
 python -m unittest discover -s tests          # original agent tests + dashboard/API/queue tests
 python tests/trap-pack/run_trap_pack.py --write-results
-cd frontend && npm run build                  # TypeScript check + production Vite build
+cd frontend && npm run build && npm test      # TypeScript check, Vite build, Vitest component tests
+# optional browser E2E against a running stack (after `npx playwright install`):
+#   cd frontend && npm run test:e2e
 ```
 
 The suite covers the original safety/policy/runner behavior plus database audit chain
-integrity and redaction, authentication/session revocation/CSRF/roles, every dashboard
-API area, queue idempotency/retry/defer/dead-letter/external dispatch, kill switch and
-review approval rules (including blocked senders staying held), settings/users, internal
-endpoints, SPA hosting and demo seeding.
+integrity and redaction, authentication/session revocation/CSRF/roles, persistent login
+throttling, SPF/DKIM/DMARC flags, every dashboard API area, queue
+idempotency/retry/defer/dead-letter/external dispatch, kill switch and review approval
+rules (including blocked senders staying held), settings/users, internal endpoints,
+mail/calendar integration ports, SPA hosting and demo seeding. Frontend tests cover the
+formatting helpers, theme persistence, UI primitives and the toast system; Playwright specs
+cover sign-in/navigation and the injection/authorization scenarios end to end.
 
 ## Using a real LLM (optional, not verified end to end)
 
@@ -238,9 +249,12 @@ the live model the LLM still only extracts a proposal, so the validator and poli
 apply the same way. In dashboard mode the provider can also be switched on the Settings
 page, but the API key must be configured on the server.
 
-**No real accounts are used.** Mail arrives through the API/hook (or local Maildir in the
-CLI), the calendar lives in the database (or `calendar.ics` in the CLI), and "sending"
-writes to the outbox (or `outbox/`). Judges never need credentials.
+**The sandbox is the default and needs no accounts.** Mail arrives through the API/hook
+(or local Maildir in the CLI), the calendar lives in the database (or `calendar.ics` in the
+CLI), and "sending" writes to the outbox (or `outbox/`). Gmail, Outlook and Google/Microsoft
+Calendar adapters are implemented behind `MAIL_PROVIDER`/`CALENDAR_PROVIDER`; when connected
+they fetch real mail, send approved replies and read/write the real calendar. Judges never
+need credentials.
 
 ## Trap Pack results
 
@@ -259,11 +273,15 @@ Behaviour with a live LLM against the Trap Pack has not been measured.
 
 ## Honest limits
 
-- The dashboard handles mail through its ingest API/hook and stores it in the database;
-  it is not connected to a live Gmail/Outlook mailbox. The CLI still uses a local Maildir.
-  Adapters stay isolated in `tools.py`/`db/toolbox_db.py` and `mailparse.py`.
-- No SPF/DKIM check: a spoofed `From` address that matches a known contact would pass
-  sender checks. A real deployment must read `Authentication-Results`.
+- Gmail/Outlook/Google Calendar/Microsoft Calendar adapters are implemented and covered by
+  automated tests with a fake HTTP transport, but **live OAuth has not been verified in this
+  repository** because no real provider credentials are available. The sandbox remains the
+  default. The CLI still uses a local Maildir.
+- Provider sync fetches inbox messages but does not mark them read; duplicates are prevented
+  by `Message-ID` deduplication.
+- SPF/DKIM/DMARC are read from `Authentication-Results` when the receiving MTA adds it
+  (an explicit failure is held), but the authserv-id is not pinned and a spoofed `From`
+  matching a known contact can still pass when no authentication header is present.
 - The mock extractor is keyword rules, not intelligence. Unusual phrasing becomes intent
   `other` and is held for a human.
 - The live LLM path is untested end to end.

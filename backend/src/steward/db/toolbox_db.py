@@ -15,6 +15,7 @@ from sqlalchemy import select
 from ..blob import BlobStorage
 from ..config import Config
 from ..ics import occurrences
+from ..integrations.ports import CalendarEventData, OutboundMail
 from ..templates import clean
 from .engine import Database
 from .models import (CalendarEvent, InboundMessage, Note, OutboxMessage, ReviewItem,
@@ -28,16 +29,28 @@ def _b64(data: bytes) -> str:
 class DatabaseToolbox:
     """Every side effect is scoped to rows in the configured database."""
 
-    def __init__(self, cfg: Config, db: Database, blob: BlobStorage | None = None) -> None:
+    def __init__(self, cfg: Config, db: Database, blob: BlobStorage | None = None,
+                 integrations=None) -> None:
         self.cfg = cfg
         self.db = db
         self.blob = blob
+        self.integrations = integrations
+
+    def _external_calendar(self) -> bool:
+        return bool(self.integrations) and self.integrations.calendar_provider != "sandbox"
+
+    def _external_mail(self) -> bool:
+        return bool(self.integrations) and self.integrations.mail_provider != "sandbox"
 
     # --- calendar --------------------------------------------------------
     def calendar_read(self, run_id: str, start_iso: str, end_iso: str) -> list[dict]:
         lo, hi = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
         if lo.tzinfo is None or hi.tzinfo is None:
             raise ValueError("calendar_read requires timezone-aware ISO datetimes")
+        if self._external_calendar():
+            return [{"uid": e.uid, "summary": e.summary, "status": e.status,
+                     "start": e.start.isoformat(), "end": e.end.isoformat()}
+                    for e in self.integrations.calendar.list_events(lo, hi)]
         with self.db.session() as s:
             rows = s.scalars(select(CalendarEvent)).all()
         out: list[dict] = []
@@ -71,13 +84,30 @@ class DatabaseToolbox:
         if end <= start:
             raise ValueError("event ends before it starts")
         uid = f"steward-{run_id}-{uuid.uuid4().hex[:6]}@agentware.test"
-        with self.db.write_lock, self.db.session() as s:
-            s.add(CalendarEvent(
-                id=uuid.uuid4().hex[:16], uid=uid, summary=summary[:300],
-                status=(status or "TENTATIVE").upper(), start_at=start.astimezone(timezone.utc),
-                end_at=end.astimezone(timezone.utc), rrule=None, exdates=[], rdates=[],
-                source="agent", run_id=run_id, created_at=utcnow(),
-            ))
+        external = None
+        if self._external_calendar():
+            external = self.integrations.calendar.create_event(CalendarEventData(
+                uid=uid, summary=summary[:300], start=start.astimezone(timezone.utc),
+                end=end.astimezone(timezone.utc),
+                status=(status or "TENTATIVE").upper()))
+            uid = external.uid or uid
+        try:
+            with self.db.write_lock, self.db.session() as s:
+                s.add(CalendarEvent(
+                    id=uuid.uuid4().hex[:16], uid=uid, summary=summary[:300],
+                    status=(status or "TENTATIVE").upper(),
+                    start_at=start.astimezone(timezone.utc),
+                    end_at=end.astimezone(timezone.utc), rrule=None, exdates=[], rdates=[],
+                    source=self.integrations.calendar_provider if external else "agent",
+                    run_id=run_id, created_at=utcnow(),
+                ))
+        except Exception:
+            if external is not None:
+                try:
+                    self.integrations.calendar.delete_event(uid)
+                except Exception:  # noqa: BLE001 - best effort rollback of the remote event
+                    pass
+            raise
         return {"uid": uid}
 
     # --- actions ---------------------------------------------------------
@@ -96,6 +126,14 @@ class DatabaseToolbox:
         raw = msg.as_string()
         msg_id = uuid.uuid4().hex[:16]
         pathname = f"outbox/{run_id}-{msg_id}.eml"
+        if self._external_mail():
+            # Send only after the policy engine/human approval authorized this call.
+            # A provider failure raises, so the run fails safe and no outbox row
+            # pretends the reply was delivered.
+            sent = self.integrations.mail_sender.send(OutboundMail(
+                to=to, subject="Re: " + clean(subject, 120), body=body,
+                in_reply_to=in_reply_to))
+            pathname = sent.path or pathname
         blob_url = self.blob.put(pathname, raw.encode("utf-8"), "message/rfc822") if self.blob else None
         with self.db.write_lock, self.db.session() as s:
             s.add(OutboxMessage(

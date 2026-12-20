@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -e "backend[dev]"
+      - name: Run the test suite
+        run: python -m unittest discover -s tests -v
+      - name: Trap Pack (mock extractor)
+        run: python tests/trap-pack/run_trap_pack.py
+      - name: Migrations upgrade/downgrade (SQLite)
+        working-directory: backend
+        env:
+          DATABASE_URL: sqlite:///./migration-ci.db
+        run: |
+          python -m alembic upgrade head
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+      - name: Dependency vulnerability scan (Python)
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
+
+  frontend:
+    name: Frontend build and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Dependency vulnerability scan (npm)
+        run: npm audit --audit-level=high
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t steward:ci .

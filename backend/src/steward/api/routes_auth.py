@@ -1,12 +1,10 @@
 """Authentication routes: public config, login/logout and current session."""
 from __future__ import annotations
 
-import time
-
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from .. import __version__, auth
+from .. import __version__, auth, throttle
 from ..runtime import (DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASSWORD, Runtime)
 from .core import (ApiError, Principal, capabilities, client_ip, get_optional_principal,
                    get_principal, get_rt)
@@ -14,49 +12,18 @@ from .schemas import LoginIn, SignupIn
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# Small per-process guard against password guessing. Serverless instances each keep
-# their own window; edge rate limiting can be layered on top in deployment.
+# Throttling is persisted in the database (throttle.py), so it is shared by every app
+# instance and survives restarts. Edge rate limiting can still be layered on top.
 _WINDOW_SEC = 300
 _MAX_FAILURES = 8
-_failures: dict[str, list[float]] = {}
+_LOCK_SEC = 900              # a locked key stays locked for 15 minutes
 
 # Self-service sign-ups are throttled per IP (successful or not).
 _MAX_SIGNUPS = 5
-_signups: dict[str, list[float]] = {}
 
 
 def _key(email: str, ip: str) -> str:
     return f"{(email or '').strip().lower()}|{ip}"
-
-
-def _recent_failures(key: str, now: float) -> list[float]:
-    cutoff = now - _WINDOW_SEC
-    hits = [t for t in _failures.get(key, []) if t > cutoff]
-    if hits:
-        _failures[key] = hits
-    else:
-        _failures.pop(key, None)
-    return hits
-
-
-def _record_failure(key: str, now: float) -> None:
-    hits = _recent_failures(key, now)
-    hits.append(now)
-    _failures[key] = hits[-(_MAX_FAILURES + 4):]
-
-
-def _clear_failures(key: str) -> None:
-    _failures.pop(key, None)
-
-
-def _recent_signups(ip: str, now: float) -> list[float]:
-    cutoff = now - _WINDOW_SEC
-    hits = [t for t in _signups.get(ip, []) if t > cutoff]
-    if hits:
-        _signups[ip] = hits
-    else:
-        _signups.pop(ip, None)
-    return hits
 
 
 def _set_session_cookie(response: JSONResponse, token: str, rt: Runtime) -> None:
@@ -95,14 +62,13 @@ def signup(payload: SignupIn, request: Request, rt: Runtime = Depends(get_rt)) -
     if not rt.cfg.signup_enabled:
         raise ApiError(403, "signup_disabled", "Self-service sign-up is disabled.")
     ip = client_ip(request)
-    now = time.monotonic()
-    hits = _recent_signups(ip, now)
-    if len(hits) >= _MAX_SIGNUPS:
-        wait = max(1, int(_WINDOW_SEC - (now - hits[0])))
+    wait = throttle.retry_after(rt.db, "signup", ip, limit=_MAX_SIGNUPS, window_sec=_WINDOW_SEC)
+    if wait is not None:
         raise ApiError(429, "too_many_attempts",
                        "Too many sign-up attempts. Try again shortly.",
                        headers={"Retry-After": str(wait)})
-    _signups[ip] = hits + [now]
+    throttle.record_failure(rt.db, "signup", ip, limit=_MAX_SIGNUPS,
+                            window_sec=_WINDOW_SEC, lock_sec=_WINDOW_SEC)
     try:
         user = auth.create_user(rt.db, payload.email, payload.password,
                                 name=payload.name or "", role=rt.cfg.signup_role)
@@ -127,18 +93,17 @@ def login(payload: LoginIn, request: Request, rt: Runtime = Depends(get_rt)) -> 
     email = payload.email.strip().lower()
     ip = client_ip(request)
     key = _key(email, ip)
-    now = time.monotonic()
-    hits = _recent_failures(key, now)
-    if len(hits) >= _MAX_FAILURES:
-        wait = max(1, int(_WINDOW_SEC - (now - hits[0])))
+    wait = throttle.retry_after(rt.db, "login", key, limit=_MAX_FAILURES, window_sec=_WINDOW_SEC)
+    if wait is not None:
         raise ApiError(429, "too_many_attempts",
                        "Too many failed sign-in attempts. Try again shortly.",
                        headers={"Retry-After": str(wait)})
     user = auth.authenticate(rt.db, email, payload.password)
     if user is None:
-        _record_failure(key, now)
+        throttle.record_failure(rt.db, "login", key, limit=_MAX_FAILURES,
+                                window_sec=_WINDOW_SEC, lock_sec=_LOCK_SEC)
         raise ApiError(401, "invalid_credentials", "Incorrect email or password.")
-    _clear_failures(key)
+    throttle.clear(rt.db, "login", key)
     token = auth.create_session_token(user, rt.session_secret, rt.cfg.session_ttl_sec)
     rt.audit.append("auth", "auth", {"action": "login", "email": user.email, "ip": ip})
     response = JSONResponse({

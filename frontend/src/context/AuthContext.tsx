@@ -21,6 +21,7 @@ const EMPTY_CAPS: Capabilities = {
   review: false,
   inbox: false,
   calendar: false,
+  integrations: false,
   settings: false,
   users: false,
 }

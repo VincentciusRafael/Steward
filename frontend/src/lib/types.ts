@@ -16,8 +16,42 @@ export interface Capabilities {
   review: boolean
   inbox: boolean
   calendar: boolean
+  integrations: boolean
   settings: boolean
   users: boolean
+}
+
+export interface OAuthAccount {
+  id: string
+  provider: string
+  account_email: string
+  scopes: string[]
+  status: string
+  last_error: string
+  expires_at: string | null
+  connected_by: string
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface IntegrationProvider {
+  provider: string
+  label: string
+  configured: boolean
+  accounts: OAuthAccount[]
+  connected: boolean
+}
+
+export interface IntegrationsPayload {
+  providers: IntegrationProvider[]
+  mail_provider: string
+  calendar_provider: string
+  active: { mail: string; calendar: string }
+  connected: Record<string, boolean>
+  available: Record<string, string[]>
+  error: string
+  redirect_uri: string
+  token_storage: string
 }
 
 export interface AuthMe {
@@ -132,6 +166,22 @@ export interface ReviewEmail {
   injection_phrases: string[]
 }
 
+export interface ReviewDraft {
+  reply_body?: string
+  slot_start?: string
+  slot_end?: string
+}
+
+export interface ReviewActionItem {
+  id: string
+  review_id: string
+  action: string
+  actor: string
+  note: string
+  payload: Record<string, unknown>
+  created_at: string | null
+}
+
 export interface ReviewItem {
   id: string
   run_id: string
@@ -147,6 +197,7 @@ export interface ReviewItem {
   resolution_run_id: string | null
   resolution_outcome: string
   blob_url: string | null
+  draft: ReviewDraft | null
   email: ReviewEmail | null
 }
 
@@ -369,6 +420,7 @@ export interface ReviewDetail {
   inbound: InboundMessage | null
   run: RunItem | null
   resolution_run: RunItem | null
+  actions: ReviewActionItem[]
 }
 
 export interface ReviewApproveResult {

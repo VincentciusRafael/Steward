@@ -42,7 +42,7 @@ Roles are ordered `viewer < operator < admin`. Login and `/api/auth/me` return
 `capabilities`. Endpoints below state the minimum role.
 
 - `viewer`: all GET endpoints.
-- `operator`: agent controls, kill switch, reviews approve/reject, inbox ingest/process,
+- `operator`: agent controls, kill switch, reviews approve/reject/modify/comment/escalate, inbox ingest/process,
   calendar create/update/delete, jobs tick/retry.
 - `admin`: in addition to everything an operator can do, settings updates and users CRUD.
 
@@ -94,9 +94,12 @@ Roles are ordered `viewer < operator < admin`. Login and `/api/auth/me` return
 | Method | Path | Role | Description |
 | --- | --- | --- | --- |
 | GET | `/api/reviews` | viewer | Query `status`, `q`, `limit`, `offset` → `{items, total, limit, offset, pending}` |
-| GET | `/api/reviews/{review_id}` | viewer | `{review (full), inbound, run, resolution_run}` |
-| POST | `/api/reviews/{review_id}/approve` | operator | Optional `{note}`. `409` if the agent is paused/killed or the review is not pending. Re-runs with approval, which lifts only the first-contact gate; blocked sender flags still hold. Returns `{review, resolved, result}` |
+| GET | `/api/reviews/{review_id}` | viewer | `{review (full), inbound, run, resolution_run, actions}` |
+| POST | `/api/reviews/{review_id}/approve` | operator | Optional `{note}`. `409` if the agent is paused/killed or the review is not pending. Re-runs with approval, which lifts only the first-contact gate; blocked sender flags still hold. A stored modify draft is applied (slot still checked against calendar/clock/policy). Returns `{review, resolved, result}` |
 | POST | `/api/reviews/{review_id}/reject` | operator | Optional `{note}`. Marks review and held inbound message rejected without re-running |
+| POST | `/api/reviews/{review_id}/modify` | operator | `{note?, reply_body?, slot_start?, slot_end?}`. Stores a validated draft to apply on approval. `422` for an invalid draft, `409` if not pending. Returns `{review}` |
+| POST | `/api/reviews/{review_id}/comment` | operator | `{note}` (required). Records a comment without changing the decision. Returns `{review, actions}` |
+| POST | `/api/reviews/{review_id}/escalate` | operator | Optional `{note}`. Marks the item `escalated` (leaves the pending queue); the message stays held |
 
 ## Calendar
 
@@ -109,6 +112,20 @@ Roles are ordered `viewer < operator < admin`. Login and `/api/auth/me` return
 
 Calendar mutations are recorded in the audit chain as `control` events
 (`calendar_create`, `calendar_update`, `calendar_delete`).
+
+## Integrations (OAuth mail and calendar)
+
+| Method | Path | Role | Description |
+| --- | --- | --- | --- |
+| GET | `/api/integrations` | viewer | Provider status: configured OAuth clients, connected accounts (email, scopes, status, expiry), active mail/calendar adapters, callback URL. Never returns tokens. |
+| POST | `/api/integrations/{provider}/connect?next=/settings` | operator | `provider` is `google` or `microsoft`. Returns `{provider, authorization_url}`. The URL carries a signed, expiring `state`. |
+| GET | `/api/integrations/oauth/callback?code&state` | signed-in user | Provider redirect target. Validates the signed state, exchanges the code, identifies the mailbox, stores encrypted tokens and redirects to `next` with `integration=connected` or `integration=error`. |
+| POST | `/api/integrations/{provider}/disconnect` | operator | Best-effort provider revoke, then deletes stored credentials. |
+| POST | `/api/integrations/mail/sync` | operator | Pulls new mail from the configured mail provider into the inbox queue (deduped by `Message-ID`). |
+
+Errors: `409 integration_not_configured` (missing OAuth client or token key),
+`400 invalid_oauth_state`, `404 not_connected`, `502 mail_sync_failed`.
+Connection and disconnection are recorded in the audit chain as `control` events.
 
 ## Settings and users
 

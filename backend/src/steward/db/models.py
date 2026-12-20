@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import (Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+                        UniqueConstraint)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -144,6 +145,22 @@ class ReviewItem(Base):
     resolution_run_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     resolution_outcome: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     blob_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Operator edits applied on approval: {"reply_body"?, "slot_start"?, "slot_end"?}
+    draft: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class ReviewAction(Base):
+    """Every decision on a review item: approve, reject, modify, comment, escalate."""
+    __tablename__ = "review_actions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    review_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("review_items.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    actor: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class Note(Base):
@@ -215,6 +232,47 @@ class QueueJob(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class ThrottleBucket(Base):
+    """Persistent rate-limit/lockout counters (login, sign-up, ...).
+
+    Shared by every app instance and kept across restarts, unlike an in-process dict.
+    """
+    __tablename__ = "throttle_buckets"
+    key: Mapped[str] = mapped_column(String(400), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 Index("ix_queue_jobs_status_run_after", QueueJob.status, QueueJob.run_after)
 Index("ix_agent_runs_outcome", AgentRun.outcome)
 Index("ix_audit_events_run_seq", AuditEvent.run_id, AuditEvent.seq)
+Index("ix_throttle_buckets_locked_until", ThrottleBucket.locked_until)
+Index("ix_review_actions_review_created", ReviewAction.review_id, ReviewAction.created_at)
+
+
+class OAuthCredential(Base):
+    """An OAuth connection for an external mail/calendar provider.
+
+    Access and refresh tokens are stored only in encrypted form (AES-GCM, see
+    ``integrations.crypto``); the plaintext never touches the database or logs.
+    """
+    __tablename__ = "oauth_credentials"
+    __table_args__ = (
+        UniqueConstraint("provider", "account_email", name="uq_oauth_provider_account"),
+        Index("ix_oauth_credentials_provider_status", "provider", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    account_email: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    encrypted_refresh_token: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="connected")
+    last_error: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    connected_by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

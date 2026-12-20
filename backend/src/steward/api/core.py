@@ -91,6 +91,7 @@ def capabilities(role: str) -> dict[str, bool]:
         "review": rank >= 2,       # approve/reject held mail
         "inbox": rank >= 2,        # ingest and retry inbox messages
         "calendar": rank >= 2,     # create/edit/delete calendar events
+        "integrations": rank >= 2,  # connect/disconnect mail and calendar providers
         "settings": rank >= 3,     # change operational settings
         "users": rank >= 3,        # manage dashboard accounts
     }

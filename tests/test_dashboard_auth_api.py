@@ -12,17 +12,18 @@ from api_helpers import (ADMIN_EMAIL, ADMIN_PASSWORD, ANTHROPIC_KEY, CSRF_HEADER
                          VIEWER_EMAIL, VIEWER_PASSWORD, ApiCase, eml, make_config)
 from test_dashboard_core import CRON_SECRET, INGEST_SECRET
 
-from steward.api import routes_auth
+from steward import throttle
 from steward.api.app import create_app
 from steward.runtime import Runtime
 
-CAP_KEYS = {"read", "control", "review", "inbox", "calendar", "settings", "users"}
+CAP_KEYS = {"read", "control", "review", "inbox", "calendar", "integrations",
+            "settings", "users"}
 VIEWER_CAPS = {"read": True, "control": False, "review": False, "inbox": False,
-               "calendar": False, "settings": False, "users": False}
+               "calendar": False, "integrations": False, "settings": False, "users": False}
 OPERATOR_CAPS = {"read": True, "control": True, "review": True, "inbox": True,
-                 "calendar": True, "settings": False, "users": False}
+                 "calendar": True, "integrations": True, "settings": False, "users": False}
 ADMIN_CAPS = {"read": True, "control": True, "review": True, "inbox": True,
-              "calendar": True, "settings": True, "users": True}
+              "calendar": True, "integrations": True, "settings": True, "users": True}
 
 
 class AuthApiTests(ApiCase):
@@ -136,8 +137,7 @@ class AuthApiTests(ApiCase):
         self.assertEqual(blocked.json()["error"]["code"], "too_many_attempts")
         self.assertGreaterEqual(int(blocked.headers["retry-after"]), 1)
         # Other accounts are unaffected by this key; clearing the window restores login.
-        self.assertTrue(routes_auth._failures)
-        routes_auth._failures.clear()
+        throttle.clear_all(self.rt.db)
         self.login(self.new_client(), ADMIN_EMAIL, ADMIN_PASSWORD)
 
     def test_csrf_origin_and_sec_fetch_site_checks(self):
@@ -361,8 +361,6 @@ class UsersApiTests(ApiCase):
         self.assertEqual(second["role"], "admin")
 
     def test_production_admin_cookie_is_secure(self):
-        routes_auth._failures.clear()
-        self.addCleanup(routes_auth._failures.clear)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         cfg = make_config(Path(tmp.name), steward_env="production", cookie_secure=True)
@@ -493,9 +491,8 @@ class SignupApiTests(ApiCase):
     cfg_overrides = {"signup_mode": "open", "signup_role": "viewer"}
 
     def setUp(self) -> None:
-        routes_auth._signups.clear()
-        self.addCleanup(routes_auth._signups.clear)
         super().setUp()
+        throttle.clear_all(self.rt.db)
 
     def test_signup_creates_account_and_session(self):
         anon = self.new_client()

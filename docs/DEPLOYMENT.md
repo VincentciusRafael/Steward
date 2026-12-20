@@ -83,7 +83,8 @@ The root `vercel.json` defines both services and the public routing:
 2. **Create PostgreSQL** (Vercel Marketplace Neon/Postgres or any Postgres provider) and
    set `DATABASE_URL` to a `postgresql://...` URL (or let `POSTGRES_URL` /
    `POSTGRES_PRISMA_URL` be injected). The app upgrades the URL to `psycopg` v3.
-   Tables are created automatically on first boot (`Base.metadata.create_all`).
+   Tables are created automatically on first boot (`Base.metadata.create_all`); for an
+   existing database use the Alembic migrations (see *Schema migrations* below).
    Do not use SQLite in production: serverless filesystems are ephemeral.
 3. **Set environment variables** (Production and Preview as appropriate). See the table
    below. At minimum: `DATABASE_URL`, `STEWARD_ADMIN_EMAIL`, `STEWARD_ADMIN_PASSWORD`,
@@ -129,6 +130,14 @@ The root `vercel.json` defines both services and the public routing:
 | `LLM_MODEL` | `claude-haiku-5-5` | Model name passed to the provider |
 | `ANTHROPIC_API_KEY` | — | Server-side key for the Anthropic provider; never returned by the API |
 | `LLM_TIMEOUT_SEC`, `MAX_STEPS`, `RUN_TIMEOUT_SEC`, `MAX_REPLIES_PER_HOUR`, `MAX_BOOKINGS_PER_DAY`, `ALLOW_FIRST_CONTACT`, `POLL_SEC`, `PRICE_IN_PER_MTOK`, `PRICE_OUT_PER_MTOK`, `OWNER_NAME`, `OWNER_ADDRESS`, `DEFAULT_TIMEZONE` | see `.env.example` | Environment defaults for operational settings; database overrides set in Settings take precedence |
+| `MAIL_PROVIDER` | `sandbox` | `sandbox`, `gmail` or `microsoft` (Outlook). External providers need a connection from Settings |
+| `CALENDAR_PROVIDER` | `sandbox` | `sandbox`, `google` or `microsoft` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | Google OAuth web client for Gmail + Calendar; server-side only |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | tenant `common` | Entra ID app registration for Graph mail + calendar |
+| `STEWARD_PUBLIC_URL` | request origin | Public origin used to build `/api/integrations/oauth/callback` |
+| `OAUTH_REDIRECT_URI` | — | Explicit callback override; must match the provider app registration exactly |
+| `INTEGRATION_ACCOUNT` | first connected | Mailbox address whose stored token is used when several are connected |
+| `STEWARD_TOKEN_ENCRYPTION_KEY` | `SESSION_SECRET` | AES-256-GCM key for OAuth tokens at rest (32+ random chars). Rotating it forces reconnect |
 | `QUEUE_MODE` | `local` (`vercel` on Vercel) | `local` drains the DB queue in-process/worker; `vercel` publishes to Queues/Workflows |
 | `STEWARD_QUEUE_TOPIC` | `steward-jobs` | Queue topic name; must match the subscriber in `steward/worker.py` |
 | `STEWARD_INLINE_JOBS` | `true` when local | Drain jobs immediately inside the request/process |
@@ -141,6 +150,36 @@ The root `vercel.json` defines both services and the public routing:
 Never commit `.env` or real secrets. The Settings page only shows whether secrets are
 configured, never their values. Changing `STEWARD_ADMIN_PASSWORD` later does not reset
 the password of an existing user; change it in **Settings → Users**.
+
+### Mail and calendar providers (OAuth)
+
+The sandbox works without credentials. To use real mailboxes and calendars:
+
+1. **Google (Gmail + Google Calendar).** In Google Cloud Console create a project,
+   enable the Gmail API and Google Calendar API, configure the OAuth consent screen
+   (scopes `gmail.modify`, `gmail.send`, `calendar`, `openid`, `email`) and create an
+   OAuth client of type *Web application*. Add
+   `https://<your-domain>/api/integrations/oauth/callback` as an authorized redirect URI.
+   Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MAIL_PROVIDER=gmail`,
+   `CALENDAR_PROVIDER=google` and `STEWARD_PUBLIC_URL`.
+2. **Microsoft (Outlook + Calendar).** Register an app in Microsoft Entra ID, add a web
+   redirect URI (same callback), create a client secret, and grant delegated Graph
+   permissions: `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`,
+   `offline_access`. Set `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`,
+   `MICROSOFT_TENANT`, `MAIL_PROVIDER=microsoft`, `CALENDAR_PROVIDER=microsoft`.
+3. Set `STEWARD_TOKEN_ENCRYPTION_KEY` (or rely on `SESSION_SECRET`) so tokens are encrypted
+   at rest.
+4. Apply the schema migration: `cd backend && python -m alembic upgrade head`.
+5. Sign in as an operator/admin, open **Settings → Integrations**, click **Connect** and
+   finish consent. Tokens are stored encrypted; the status view shows the mailbox, scopes
+   and expiry but never a token.
+6. The cron endpoint pulls new mail (`pull_mail`) before draining the queue, or click
+   **Sync mailbox now**. Provider mail then follows the normal sanitize → sender check →
+   policy → review path.
+
+Disconnecting revokes the token where the provider supports it (Google) and always deletes
+the stored credentials. If a grant is revoked in the provider console, the connection is
+marked `error` and mail processing fails safe until it is reconnected.
 
 ### Mail ingestion hook
 
@@ -175,10 +214,19 @@ returns `503`. Each tick:
   processing.
 - **No Redis / external queue broker** is required: `queue_jobs` in PostgreSQL is the
   source of truth and Vercel Queues/Workflows only deliver job IDs.
-- **Schema migrations:** tables are created at startup; additive schema changes are
-  applied automatically for new installations. For evolving production databases, apply
-  SQL/DDL changes or add Alembic before upgrading existing tables. There is no automatic
-  destructive migration.
+- **Schema migrations:** new installations get their tables from `create_all` at startup.
+  Existing databases are upgraded with Alembic (`backend/migrations`):
+
+  ```bash
+  cd backend
+  export DATABASE_URL=postgresql://...      # PowerShell: $env:DATABASE_URL="..."
+  alembic upgrade head                     # apply all migrations
+  alembic revision --autogenerate -m "msg"  # after changing db/models.py
+  ```
+
+  A database created by an earlier `create_all` already has every table: mark it as the
+  baseline once with `alembic stamp head` before running future migrations. No migration
+  drops data automatically.
 
 ### Troubleshooting
 

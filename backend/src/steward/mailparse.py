@@ -7,6 +7,7 @@ from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 
+from .mailauth import parse_authentication_results
 from .models import ParsedMail
 from .sanitizer import (html_to_visible, injection_phrases, normalize_text,
                         strip_zero_width)
@@ -70,4 +71,5 @@ def parse_mail(raw: bytes) -> ParsedMail:
         subject=subject, date=date, visible_text=visible, hidden=hidden, ics_parts=ics,
         is_list_mail=bool(msg["List-Unsubscribe"]),
         injection_phrases=injection_phrases(visible),
+        auth_results=parse_authentication_results(str(msg["Authentication-Results"] or "")),
     )

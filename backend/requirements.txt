@@ -3,6 +3,8 @@ uvicorn>=0.30
 sqlalchemy>=2.0
 pydantic>=2.7
 python-multipart>=0.0.9
+alembic>=1.13
+cryptography>=42
 psycopg[binary]>=3.2
 tzdata
 vercel>=0.7

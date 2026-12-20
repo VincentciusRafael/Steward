@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .db.engine import Database
-from .db.models import (AgentRun, InboundMessage, ReviewItem, ensure_utc)
+from .db.models import (AgentRun, InboundMessage, ReviewAction, ReviewItem, ensure_utc)
 from .mailparse import parse_mail
 from .models import Outcome
 from .settings_service import get_agent_state, set_agent_state
@@ -41,6 +41,10 @@ class ReviewNotFound(LookupError):
 
 class ReviewConflict(Exception):
     pass
+
+
+class ReviewInvalid(ValueError):
+    """The requested review change is malformed (maps to HTTP 422)."""
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -184,7 +188,7 @@ def serialize_review(row: ReviewItem, *, full: bool = False) -> dict:
         "reviewed_at": _iso(row.reviewed_at), "reviewed_by": row.reviewed_by,
         "note": row.note or "", "resolution_run_id": row.resolution_run_id,
         "resolution_outcome": row.resolution_outcome or "",
-        "blob_url": row.blob_url,
+        "blob_url": row.blob_url, "draft": row.draft or None,
         "email": _review_email(row, full=full),
     }
 
@@ -378,6 +382,119 @@ def get_review(runtime, review_id: str) -> ReviewItem | None:
         return s.get(ReviewItem, review_id)
 
 
+def _record_review_action(runtime, review_id: str, action: str, actor: str,
+                          note: str = "", payload: dict | None = None) -> None:
+    with runtime.db.write_lock, runtime.db.session() as s:
+        s.add(ReviewAction(id=uuid.uuid4().hex[:16], review_id=review_id, action=action,
+                           actor=(actor or "")[:200], note=(note or "")[:2000],
+                           payload=payload or {}, created_at=datetime.now(timezone.utc)))
+
+
+def serialize_review_action(row: ReviewAction) -> dict:
+    return {"id": row.id, "review_id": row.review_id, "action": row.action,
+            "actor": row.actor or "", "note": row.note or "", "payload": row.payload or {},
+            "created_at": _iso(row.created_at)}
+
+
+def list_review_actions(runtime, review_id: str) -> list[dict]:
+    with runtime.db.session() as s:
+        rows = s.scalars(select(ReviewAction).where(ReviewAction.review_id == review_id)
+                         .order_by(ReviewAction.created_at, ReviewAction.id)).all()
+        return [serialize_review_action(r) for r in rows]
+
+
+def _clean_draft(draft: dict | None) -> dict:
+    """Validate operator edits before they are stored and later applied on approval."""
+    if not isinstance(draft, dict):
+        raise ReviewInvalid("draft must be an object")
+    unknown = set(draft) - {"reply_body", "slot_start", "slot_end"}
+    if unknown:
+        raise ReviewInvalid(f"draft has unexpected fields: {sorted(unknown)}")
+    out: dict = {}
+    body = draft.get("reply_body")
+    if body not in (None, ""):
+        if not isinstance(body, str) or len(body) > 8000:
+            raise ReviewInvalid("reply_body must be a string of at most 8000 characters")
+        out["reply_body"] = body.strip()
+    raw_start, raw_end = draft.get("slot_start"), draft.get("slot_end")
+    if (raw_start is None) != (raw_end is None):
+        raise ReviewInvalid("slot_start and slot_end must be provided together")
+    if raw_start is not None:
+        try:
+            start = datetime.fromisoformat(str(raw_start))
+            end = datetime.fromisoformat(str(raw_end))
+        except ValueError:
+            raise ReviewInvalid("slot times must be ISO 8601 datetimes") from None
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ReviewInvalid("slot times must include a timezone")
+        if end <= start:
+            raise ReviewInvalid("the slot must end after it starts")
+        out["slot_start"], out["slot_end"] = start.isoformat(), end.isoformat()
+    if not out:
+        raise ReviewInvalid("there is nothing to modify")
+    return out
+
+
+def modify_review(runtime, review_id: str, actor: str, draft: dict,
+                  note: str = "") -> dict:
+    """Store an operator's edit (reply body and/or slot) to apply on approval."""
+    row = get_review(runtime, review_id)
+    if row is None:
+        raise ReviewNotFound("review item not found")
+    if row.status != "pending":
+        raise ReviewConflict(f"review item is already {row.status}")
+    clean = _clean_draft(draft)
+    with runtime.db.write_lock, runtime.db.session() as s:
+        cur = s.get(ReviewItem, review_id)
+        if cur is None:
+            raise ReviewNotFound("review item not found")
+        if cur.status != "pending":
+            raise ReviewConflict(f"review item is already {cur.status}")
+        cur.draft = clean
+    _record_review_action(runtime, review_id, "modify", actor, note, {"draft": clean})
+    _control(runtime, "review_modify", actor, review_id=review_id,
+             fields=sorted(clean))
+    return {"review": serialize_review(get_review(runtime, review_id), full=True)}
+
+
+def comment_review(runtime, review_id: str, actor: str, note: str) -> dict:
+    """Attach a comment without changing the decision."""
+    if get_review(runtime, review_id) is None:
+        raise ReviewNotFound("review item not found")
+    text = (note or "").strip()
+    if not text:
+        raise ReviewInvalid("a comment is required")
+    _record_review_action(runtime, review_id, "comment", actor, text)
+    _control(runtime, "review_comment", actor, review_id=review_id)
+    row = get_review(runtime, review_id)
+    return {"review": serialize_review(row, full=True),
+            "actions": list_review_actions(runtime, review_id)}
+
+
+def escalate_review(runtime, review_id: str, actor: str, note: str = "") -> dict:
+    """Hand a held item to a higher authority; it leaves the pending queue."""
+    row = get_review(runtime, review_id)
+    if row is None:
+        raise ReviewNotFound("review item not found")
+    if row.status != "pending":
+        raise ReviewConflict(f"review item is already {row.status}")
+    now = datetime.now(timezone.utc)
+    with runtime.db.write_lock, runtime.db.session() as s:
+        cur = s.get(ReviewItem, review_id)
+        if cur is None:
+            raise ReviewNotFound("review item not found")
+        if cur.status != "pending":
+            raise ReviewConflict(f"review item is already {cur.status}")
+        cur.status = "escalated"
+        cur.reviewed_by = actor[:200]
+        cur.reviewed_at = now
+        if note:
+            cur.note = note[:2000]
+    _record_review_action(runtime, review_id, "escalate", actor, note)
+    _control(runtime, "review_escalate", actor, review_id=review_id)
+    return {"review": serialize_review(get_review(runtime, review_id), full=True)}
+
+
 def approve_review(runtime, review_id: str, actor: str, note: str = "") -> dict:
     row = get_review(runtime, review_id)
     if row is None:
@@ -398,7 +515,7 @@ def approve_review(runtime, review_id: str, actor: str, note: str = "") -> dict:
         inbound = s.scalars(
             select(InboundMessage).where(InboundMessage.message_id == row.message_id)
         ).first()
-    approval = {"review_id": row.id, "by": actor}
+    approval = {"review_id": row.id, "by": actor, "draft": row.draft or {}}
     if inbound is not None:
         res = process_inbound(runtime, inbound.id, approval=approval)
     else:
@@ -435,6 +552,9 @@ def approve_review(runtime, review_id: str, actor: str, note: str = "") -> dict:
                 s.delete(d)
     _control(runtime, "review_approve", actor, review_id=review_id, resolved=resolved,
              outcome=res.outcome, run_id=res.run_id)
+    _record_review_action(runtime, review_id, "approve", actor, note,
+                          {"resolved": resolved, "outcome": res.outcome,
+                           "run_id": res.run_id})
     updated = get_review(runtime, review_id)
     return {
         "review": serialize_review(updated, full=True),
@@ -467,5 +587,6 @@ def reject_review(runtime, review_id: str, actor: str, note: str = "") -> dict:
             inbound.status = "rejected"
             inbound.updated_at = now
     _control(runtime, "review_reject", actor, review_id=review_id)
+    _record_review_action(runtime, review_id, "reject", actor, note)
     updated = get_review(runtime, review_id)
     return {"review": serialize_review(updated, full=True)}

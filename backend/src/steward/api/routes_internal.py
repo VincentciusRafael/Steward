@@ -12,6 +12,8 @@ from pydantic import ValidationError
 from .. import jobs
 from ..agent_service import MAX_EMAIL_BYTES
 from ..db.queue import JobNotDue
+from ..integrations.ports import ProviderError
+from ..integrations.sync import pull_mail
 from ..run_recorder import DatabaseRunRecorder
 from ..runtime import Runtime
 from .core import ApiError, audit_control, get_rt
@@ -53,10 +55,17 @@ def _require_secret(request: Request, configured: list[str], label: str) -> None
 @router.api_route("/cron", methods=["GET", "POST"])
 def cron(request: Request, rt: Runtime = Depends(get_rt)) -> dict:
     _require_secret(request, [rt.cfg.cron_secret], "CRON_SECRET")
+    # Pull new provider mail into the normal ingest pipeline first, then drain.
+    mail_sync: dict
+    try:
+        mail_sync = pull_mail(rt)
+    except ProviderError as exc:
+        mail_sync = {"error": str(exc)}
     tick = jobs.tick(rt)
     failed_stale = DatabaseRunRecorder(rt.db).fail_stale_running()
     return {
         "ok": True,
+        "mail_sync": mail_sync,
         "tick": tick,
         "queue": rt.queue.stats(),
         "stale_runs_failed": failed_stale,

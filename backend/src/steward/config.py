@@ -43,6 +43,7 @@ class Config:
     home: Path
     llm_provider: str = "mock"
     llm_model: str = "claude-haiku-5-5"
+    llm_fallback: str = ""             # comma list: provider[:model], tried in order
     anthropic_api_key: str = field(default="", repr=False)
     llm_timeout_sec: float = 20.0
     owner_name: str = "the mailbox owner"
@@ -79,6 +80,18 @@ class Config:
     blob_access: str = "private"
     demo_seed: bool = True
     frontend_dist: str = ""
+    mail_provider: str = "sandbox"
+    calendar_provider: str = "sandbox"
+    # --- external mail/calendar providers (OAuth) --------------------------
+    google_client_id: str = ""
+    google_client_secret: str = field(default="", repr=False)
+    microsoft_client_id: str = ""
+    microsoft_client_secret: str = field(default="", repr=False)
+    microsoft_tenant: str = "common"
+    public_url: str = ""              # e.g. https://steward.example.com (OAuth callback base)
+    oauth_redirect_uri: str = ""       # optional explicit callback URL
+    integration_account: str = ""     # mailbox address whose stored token is used
+    token_encryption_key: str = field(default="", repr=False)
 
     @classmethod
     def load(cls, home: str | Path | None = None) -> "Config":
@@ -98,6 +111,7 @@ class Config:
             home=home_path,
             llm_provider=e("LLM_PROVIDER", "mock").strip().lower(),
             llm_model=e("LLM_MODEL", "claude-haiku-5-5"),
+            llm_fallback=e("LLM_FALLBACK", ""),
             anthropic_api_key=e("ANTHROPIC_API_KEY", ""),
             llm_timeout_sec=float(e("LLM_TIMEOUT_SEC", "20")),
             owner_name=e("OWNER_NAME", "the mailbox owner"),
@@ -135,6 +149,17 @@ class Config:
             blob_access=blob_access,
             demo_seed=_bool("STEWARD_DEMO_SEED", steward_env != "production"),
             frontend_dist=e("STEWARD_FRONTEND_DIST", ""),
+            mail_provider=e("MAIL_PROVIDER", "sandbox").strip().lower(),
+            calendar_provider=e("CALENDAR_PROVIDER", "sandbox").strip().lower(),
+            google_client_id=e("GOOGLE_CLIENT_ID", "").strip(),
+            google_client_secret=e("GOOGLE_CLIENT_SECRET", ""),
+            microsoft_client_id=e("MICROSOFT_CLIENT_ID", "").strip(),
+            microsoft_client_secret=e("MICROSOFT_CLIENT_SECRET", ""),
+            microsoft_tenant=e("MICROSOFT_TENANT", "common").strip() or "common",
+            public_url=e("STEWARD_PUBLIC_URL", "").strip().rstrip("/"),
+            oauth_redirect_uri=e("OAUTH_REDIRECT_URI", "").strip(),
+            integration_account=e("INTEGRATION_ACCOUNT", "").strip().lower(),
+            token_encryption_key=e("STEWARD_TOKEN_ENCRYPTION_KEY", ""),
         )
 
     def with_overrides(self, **changes) -> "Config":

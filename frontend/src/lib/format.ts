@@ -152,6 +152,7 @@ export function statusTone(status: string): 'green' | 'amber' | 'red' | 'blue' |
     case 'replied_no_slot':
       return 'blue'
     case 'filed':
+    case 'escalated':
       return 'violet'
     default:
       return 'slate'

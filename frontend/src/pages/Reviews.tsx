@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -9,6 +10,8 @@ import {
   FileText,
   ListChecks,
   Mail,
+  MessageSquare,
+  Pencil,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -38,7 +41,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { api, errorMessage, qs } from '../lib/api'
-import { formatFullDate, formatRelative, titleCase } from '../lib/format'
+import { formatFullDate, formatRelative, localInputToIso, titleCase, toDateTimeLocal } from '../lib/format'
 import { useAsync, useDebouncedValue, useDocumentTitle } from '../lib/hooks'
 import type {
   AgentStatus,
@@ -54,8 +57,19 @@ const TABS = [
   { value: 'pending', label: 'Pending' },
   { value: 'approved', label: 'Approved' },
   { value: 'rejected', label: 'Rejected' },
+  { value: 'escalated', label: 'Escalated' },
   { value: 'all', label: 'All' },
 ]
+
+type ReviewActionKind = 'approve' | 'reject' | 'modify' | 'escalate' | 'comment'
+
+const ACTION_LABELS: Record<ReviewActionKind, string> = {
+  approve: 'Approve & re-run',
+  reject: 'Reject message',
+  modify: 'Save draft',
+  escalate: 'Escalate',
+  comment: 'Add comment',
+}
 
 export default function Reviews() {
   useDocumentTitle('Human Review')
@@ -112,8 +126,11 @@ export default function Reviews() {
 
   const agent = useAsync<AgentStatus>((signal) => api.get('/api/agent/status', { signal }), [])
 
-  const [action, setAction] = useState<'approve' | 'reject' | null>(null)
+  const [action, setAction] = useState<ReviewActionKind | null>(null)
   const [note, setNote] = useState('')
+  const [replyBody, setReplyBody] = useState('')
+  const [slotStart, setSlotStart] = useState('')
+  const [slotEnd, setSlotEnd] = useState('')
   const [acting, setActing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [showEmailSource, setShowEmailSource] = useState(false)
@@ -145,24 +162,44 @@ export default function Reviews() {
     setParams(next, { replace: true })
   }
 
-  const startAction = (kind: 'approve' | 'reject') => {
+  const startAction = (kind: ReviewActionKind) => {
     setAction(kind)
     setNote('')
+    setReplyBody(selected?.draft?.reply_body || '')
+    setSlotStart(toDateTimeLocal(selected?.draft?.slot_start))
+    setSlotEnd(toDateTimeLocal(selected?.draft?.slot_end))
     setActionError(null)
   }
 
   const submitAction = async (e: FormEvent) => {
     e.preventDefault()
     if (!selected || !action) return
+    const url = `/api/reviews/${encodeURIComponent(selected.id)}/${action}`
+    const body: Record<string, unknown> = { note: note.trim() || undefined }
+    if (action === 'modify') {
+      const startIso = localInputToIso(slotStart)
+      const endIso = localInputToIso(slotEnd)
+      if (!replyBody.trim() && !startIso && !endIso) {
+        setActionError('Enter a reply body or a slot to modify.')
+        return
+      }
+      if ((startIso && !endIso) || (!startIso && endIso)) {
+        setActionError('Provide both the slot start and end.')
+        return
+      }
+      body.reply_body = replyBody.trim() || undefined
+      body.slot_start = startIso || undefined
+      body.slot_end = endIso || undefined
+    }
+    if (action === 'comment' && !note.trim()) {
+      setActionError('Write a comment first.')
+      return
+    }
     setActing(true)
     setActionError(null)
     try {
-      const body = { note: note.trim() || undefined }
       if (action === 'approve') {
-        const res = await api.post<ReviewApproveResult>(
-          `/api/reviews/${encodeURIComponent(selected.id)}/approve`,
-          body,
-        )
+        const res = await api.post<ReviewApproveResult>(url, body)
         if (res.resolved) {
           toast(`Approved — the agent re-ran the message and finished as ${res.result.outcome}.`, 'success')
         } else {
@@ -171,9 +208,18 @@ export default function Reviews() {
             'warning',
           )
         }
-      } else {
-        await api.post(`/api/reviews/${encodeURIComponent(selected.id)}/reject`, body)
+      } else if (action === 'reject') {
+        await api.post(url, body)
         toast('Review rejected. The message will not be sent or booked.', 'info')
+      } else if (action === 'modify') {
+        await api.post(url, body)
+        toast('Draft saved. Approve the item to apply it.', 'success')
+      } else if (action === 'escalate') {
+        await api.post(url, body)
+        toast('Review escalated to a higher authority.', 'warning')
+      } else {
+        await api.post(url, { note: note.trim() })
+        toast('Comment added.', 'info')
       }
       setAction(null)
       setNote('')
@@ -361,24 +407,52 @@ export default function Reviews() {
                         : selected.message_id}
                     </div>
                   </div>
-                  {canReview && selected.status === 'pending' && (
+                  {canReview && (
                     <div className="review-hero-actions">
+                      {selected.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() => startAction('approve')}
+                            disabled={blockedByAgent || acting}
+                            title={blockedByAgent ? 'Resume the agent before approving' : 'Approve and re-run'}
+                          >
+                            <ThumbsUp size={15} /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => startAction('modify')}
+                            disabled={acting}
+                          >
+                            <Pencil size={15} /> Modify
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => startAction('escalate')}
+                            disabled={acting}
+                          >
+                            <ArrowUpRight size={15} /> Escalate
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger-soft"
+                            onClick={() => startAction('reject')}
+                            disabled={acting}
+                          >
+                            <ThumbsDown size={15} /> Reject
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        className="btn btn-primary"
-                        onClick={() => startAction('approve')}
-                        disabled={blockedByAgent || acting}
-                        title={blockedByAgent ? 'Resume the agent before approving' : 'Approve and re-run'}
-                      >
-                        <ThumbsUp size={15} /> Approve
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger-soft"
-                        onClick={() => startAction('reject')}
+                        className="btn btn-ghost"
+                        onClick={() => startAction('comment')}
                         disabled={acting}
                       >
-                        <ThumbsDown size={15} /> Reject
+                        <MessageSquare size={15} /> Comment
                       </button>
                     </div>
                   )}
@@ -447,6 +521,17 @@ export default function Reviews() {
                       </div>
                     )}
                   </div>
+                )}
+
+                {selected.draft && (
+                  <InlineNotice tone="info" title="Operator draft (applied on approval)">
+                    {selected.draft.reply_body && <p className="review-note">{selected.draft.reply_body}</p>}
+                    {selected.draft.slot_start && (
+                      <p className="muted-note">
+                        Slot: {formatFullDate(selected.draft.slot_start)} → {formatFullDate(selected.draft.slot_end)}
+                      </p>
+                    )}
+                  </InlineNotice>
                 )}
 
                 {selected.status === 'pending' && selected.reviewed_by && (
@@ -573,6 +658,27 @@ export default function Reviews() {
                   </p>
                 </Card>
               )}
+
+              {detail.data.actions.length > 0 && (
+                <Card>
+                  <CardHeader title="Review activity" subtitle="Every decision recorded on this item." icon={ListChecks} />
+                  <ul className="flag-list">
+                    {detail.data.actions.map((entry) => (
+                      <li key={entry.id} className="flag-item">
+                        <Badge tone={entry.action === 'approve' ? 'green' : entry.action === 'reject' ? 'red' : entry.action === 'escalate' ? 'amber' : 'blue'}>
+                          {titleCase(entry.action)}
+                        </Badge>
+                        <div>
+                          <div className="flag-kind">
+                            {entry.actor} · {formatRelative(entry.created_at)}
+                          </div>
+                          {entry.note && <div className="flag-detail">{entry.note}</div>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
             </>
           )}
         </div>
@@ -581,11 +687,27 @@ export default function Reviews() {
       <Modal
         open={action !== null}
         onClose={() => !acting && setAction(null)}
-        title={action === 'approve' ? 'Approve held action' : 'Reject held action'}
+        title={
+          action === 'approve'
+            ? 'Approve held action'
+            : action === 'reject'
+              ? 'Reject held action'
+              : action === 'modify'
+                ? 'Modify the proposed action'
+                : action === 'escalate'
+                  ? 'Escalate this review'
+                  : 'Add a comment'
+        }
         subtitle={
           action === 'approve'
             ? 'The agent re-runs this message with your approval attached. Safety gates still apply.'
-            : 'The item is closed without running the agent. You can leave a note explaining why.'
+            : action === 'reject'
+              ? 'The item is closed without running the agent. You can leave a note explaining why.'
+              : action === 'modify'
+                ? 'Your edits are stored as a draft and applied when you approve. The slot is still checked against the calendar and the clock.'
+                : action === 'escalate'
+                  ? 'The item leaves the pending queue and stays held until a higher authority acts.'
+                  : 'The comment is recorded on the item; the decision does not change.'
         }
         size="md"
         footer={
@@ -596,11 +718,29 @@ export default function Reviews() {
             <button
               type="submit"
               form="review-action-form"
-              className={`btn ${action === 'approve' ? 'btn-primary' : 'btn-danger'}`}
+              className={`btn ${
+                action === 'approve' || action === 'modify'
+                  ? 'btn-primary'
+                  : action === 'reject'
+                    ? 'btn-danger'
+                    : 'btn-secondary'
+              }`}
               disabled={acting}
             >
-              {acting ? <RefreshCw size={14} className="spin" /> : action === 'approve' ? <ThumbsUp size={14} /> : <ThumbsDown size={14} />}
-              {acting ? 'Working…' : action === 'approve' ? 'Approve & re-run' : 'Reject message'}
+              {acting ? (
+                <RefreshCw size={14} className="spin" />
+              ) : action === 'approve' ? (
+                <ThumbsUp size={14} />
+              ) : action === 'reject' ? (
+                <ThumbsDown size={14} />
+              ) : action === 'modify' ? (
+                <Pencil size={14} />
+              ) : action === 'escalate' ? (
+                <ArrowUpRight size={14} />
+              ) : (
+                <MessageSquare size={14} />
+              )}
+              {acting ? 'Working…' : action ? ACTION_LABELS[action] : ''}
             </button>
           </>
         }
@@ -623,8 +763,50 @@ export default function Reviews() {
               check or a credential request), the item stays pending with your decision recorded.
             </InlineNotice>
           )}
+          {action === 'modify' && (
+            <>
+              <label className="field">
+                <span className="field-label">Reply body (optional)</span>
+                <textarea
+                  className="textarea"
+                  rows={5}
+                  value={replyBody}
+                  onChange={(e) => setReplyBody(e.target.value)}
+                  placeholder="Leave empty to keep the agent's templated reply."
+                  maxLength={8000}
+                  disabled={acting}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Slot start (optional)</span>
+                <input
+                  type="datetime-local"
+                  className="input"
+                  value={slotStart}
+                  onChange={(e) => setSlotStart(e.target.value)}
+                  disabled={acting}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Slot end (optional)</span>
+                <input
+                  type="datetime-local"
+                  className="input"
+                  value={slotEnd}
+                  onChange={(e) => setSlotEnd(e.target.value)}
+                  disabled={acting}
+                />
+              </label>
+            </>
+          )}
           <label className="field">
-            <span className="field-label">Decision note (optional)</span>
+            <span className="field-label">
+              {action === 'comment'
+                ? 'Comment'
+                : action === 'escalate'
+                  ? 'Reason for escalation (optional)'
+                  : 'Decision note (optional)'}
+            </span>
             <textarea
               className="textarea"
               rows={4}
@@ -633,7 +815,13 @@ export default function Reviews() {
               placeholder={
                 action === 'approve'
                   ? 'e.g. Known contact — happy to take this meeting.'
-                  : 'e.g. Spam / suspicious request.'
+                  : action === 'reject'
+                    ? 'e.g. Spam / suspicious request.'
+                    : action === 'comment'
+                      ? 'e.g. Checked with the team; they know this sender.'
+                      : action === 'escalate'
+                        ? 'e.g. Needs an admin decision.'
+                        : 'e.g. Move this to Thursday morning instead.'
               }
               maxLength={2000}
               disabled={acting}

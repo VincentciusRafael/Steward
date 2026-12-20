@@ -1,15 +1,16 @@
-"""Human review queue endpoints: list, detail, approve and reject."""
+"""Human review queue endpoints: list, detail, approve, reject, modify, comment, escalate."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 
 from .. import agent_service
-from ..agent_service import AgentConflict, ReviewConflict, ReviewNotFound
+from ..agent_service import (AgentConflict, ReviewConflict, ReviewInvalid,
+                             ReviewNotFound)
 from ..db.models import AgentRun, InboundMessage
 from ..runtime import Runtime
 from .core import ApiError, Principal, get_rt, require_operator, require_principal
-from .schemas import ReviewActionIn
+from .schemas import ReviewActionIn, ReviewCommentIn, ReviewEscalateIn, ReviewModifyIn
 
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 
@@ -43,6 +44,7 @@ def get_review(review_id: str, who: Principal = Depends(require_principal),
             "run": agent_service.serialize_run(run, inbound) if run else None,
             "resolution_run": (agent_service.serialize_run(resolution_run, inbound)
                                if resolution_run else None),
+            "actions": agent_service.list_review_actions(rt, review_id),
         }
 
 
@@ -72,3 +74,42 @@ def reject(review_id: str, payload: ReviewActionIn | None = None,
         raise ApiError(404, "review_not_found", str(e)) from None
     except ReviewConflict as e:
         raise ApiError(409, "review_conflict", str(e)) from None
+
+
+def _action_errors(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except ReviewNotFound as e:
+        raise ApiError(404, "review_not_found", str(e)) from None
+    except ReviewInvalid as e:
+        raise ApiError(422, "invalid_review", str(e)) from None
+    except ReviewConflict as e:
+        raise ApiError(409, "review_conflict", str(e)) from None
+
+
+@router.post("/{review_id}/modify")
+def modify(review_id: str, payload: ReviewModifyIn,
+           who: Principal = Depends(require_operator),
+           rt: Runtime = Depends(get_rt)) -> dict:
+    draft = {"reply_body": payload.reply_body,
+             "slot_start": payload.slot_start.isoformat() if payload.slot_start else None,
+             "slot_end": payload.slot_end.isoformat() if payload.slot_end else None}
+    return _action_errors(agent_service.modify_review, rt, review_id, who.actor,
+                          draft, note=(payload.note or ""))
+
+
+@router.post("/{review_id}/comment")
+def comment(review_id: str, payload: ReviewCommentIn,
+            who: Principal = Depends(require_operator),
+            rt: Runtime = Depends(get_rt)) -> dict:
+    return _action_errors(agent_service.comment_review, rt, review_id, who.actor,
+                          payload.note)
+
+
+@router.post("/{review_id}/escalate")
+def escalate(review_id: str, payload: ReviewEscalateIn | None = None,
+             who: Principal = Depends(require_operator),
+             rt: Runtime = Depends(get_rt)) -> dict:
+    note = (payload.note if payload is not None else "") or ""
+    return _action_errors(agent_service.escalate_review, rt, review_id, who.actor,
+                          note=note)

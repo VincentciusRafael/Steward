@@ -28,6 +28,7 @@ class ParsedMail:
     ics_parts: list[str]
     is_list_mail: bool
     injection_phrases: list[str] = field(default_factory=list)
+    auth_results: dict = field(default_factory=dict)   # SPF/DKIM/DMARC from Authentication-Results
 
 
 @dataclass

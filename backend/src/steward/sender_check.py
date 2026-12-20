@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .mailauth import auth_summary
 from .models import Flag, ParsedMail
 
 
@@ -86,4 +87,17 @@ def check_sender(mail: ParsedMail, contacts: Contacts) -> list[Flag]:
         flags.append(Flag("credential_request", "block", "asks for keys, tokens or credentials"))
     if URGENCY.search(mail.visible_text) or URGENCY.search(mail.subject):
         flags.append(Flag("urgency_pressure", "warn", "deadline pressure language"))
+
+    # SPF/DKIM/DMARC from the receiving MTA. Advisory evidence: an explicit failure
+    # holds the message, missing authentication is only telemetry.
+    auth = mail.auth_results or {}
+    spf, dkim, dmarc = (str(auth.get(k) or "").lower() for k in ("spf", "dkim", "dmarc"))
+    if dmarc == "fail" or (dmarc != "pass" and spf == "fail" and dkim != "pass"):
+        flags.append(Flag("email_auth_failed", "block", auth_summary(auth)))
+    elif dmarc == "pass" or spf == "pass" or dkim == "pass":
+        pass
+    elif not any((spf, dkim, dmarc)):
+        flags.append(Flag("email_auth_absent", "warn", "no Authentication-Results header"))
+    else:
+        flags.append(Flag("email_auth_weak", "warn", auth_summary(auth)))
     return flags

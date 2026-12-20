@@ -216,8 +216,10 @@ class InternalCronApiTests(ApiCase):
         tick = anon.get("/api/internal/cron", headers={"x-cron-secret": CRON_SECRET})
         self.assertEqual(tick.status_code, 200, tick.text)
         data = tick.json()
-        self.assertEqual(set(data), {"ok", "tick", "queue", "stale_runs_failed", "time"})
+        self.assertEqual(set(data), {"ok", "mail_sync", "tick", "queue",
+                                     "stale_runs_failed", "time"})
         self.assertTrue(data["ok"])
+        self.assertEqual(data["mail_sync"]["provider"], "sandbox")
         self.assertEqual(data["stale_runs_failed"], 0)
         self.assertTrue(data["time"])
         inner = data["tick"]

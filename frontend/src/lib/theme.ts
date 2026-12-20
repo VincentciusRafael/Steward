@@ -10,8 +10,12 @@ export function getInitialTheme(): Theme {
   } catch {
     // localStorage can be unavailable in locked-down browsers.
   }
-  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-    return 'light'
+  try {
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+      return 'light'
+    }
+  } catch {
+    // matchMedia can be missing or throw in locked-down environments.
   }
   return 'dark'
 }

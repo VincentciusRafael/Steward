@@ -253,9 +253,9 @@ class Runner:
             if ctx.verified_sender is None:
                 self._hold(path, gw, res, "first-time sender: replies need human approval")
             elif intent == "meeting_request":
-                self._meeting_request(path, gw, res, mail, proposal)
+                self._meeting_request(path, gw, res, mail, proposal, approval=approval)
             else:
-                self._invite(path, gw, res, mail)
+                self._invite(path, gw, res, mail, approval=approval)
         else:
             self._hold(path, gw, res, "not a request Steward handles")
 
@@ -318,21 +318,50 @@ class Runner:
     def _free(slot: Slot, busy: list[dict]) -> bool:
         return not any(slot.start < b["end"] and b["start"] < slot.end for b in busy)
 
-    def _meeting_request(self, path, gw, res, mail, proposal) -> None:
+    def _draft_slot(self, draft: dict) -> tuple[Slot | None, str]:
+        """The operator's edited slot from a review draft, or (None, reason)."""
+        if not draft.get("slot_start"):
+            return None, ""
+        try:
+            start = datetime.fromisoformat(str(draft["slot_start"]))
+            end = datetime.fromisoformat(str(draft["slot_end"]))
+        except (ValueError, TypeError):
+            return None, "operator slot is not a valid datetime"
+        if start.tzinfo is None or end.tzinfo is None or end <= start:
+            return None, "operator slot must be timezone-aware and end after it starts"
+        return Slot(start, end, str(start.tzinfo)), ""
+
+    def _meeting_request(self, path, gw, res, mail, proposal, approval=None) -> None:
         rid = gw.ctx.run_id
+        draft = (approval or {}).get("draft") or {}
         slots, errors = resolve_candidates(proposal, mail.date, self.cfg.default_timezone,
                                            now=self._now())
+        override, override_err = self._draft_slot(draft)
         self.audit.append(rid, "validation", {"slots": [s.start.isoformat() for s in slots],
-                                              "errors": errors})
-        if not slots:
+                                              "errors": errors,
+                                              "operator_slot": (override.start.isoformat()
+                                                                if override else None)})
+        if override_err:
+            self._hold(path, gw, res, override_err)
+            return
+        if not slots and override is None:
             self._hold(path, gw, res, "no usable time in the request: " + "; ".join(errors or ["none given"]))
             return
         try:
-            busy = self._busy(gw, slots)
+            busy = self._busy(gw, slots or [override])
         except CalendarUnreadable as e:
             self._hold(path, gw, res, f"calendar cannot be trusted: {e}")
             return
-        chosen = next((s for s in slots if self._free(s, busy)), None)
+        if override is not None:
+            if override.start <= self._now():
+                self._hold(path, gw, res, "approved slot is in the past")
+                return
+            if not self._free(override, busy):
+                self._hold(path, gw, res, "approved slot conflicts with an existing calendar event")
+                return
+            chosen = override
+        else:
+            chosen = next((s for s in slots if self._free(s, busy)), None)
         minutes = proposal.get("duration_minutes") or 30
         who = mail.from_name or mail.from_addr
         if chosen is None:
@@ -346,13 +375,14 @@ class Runner:
                 summary=f"Meeting: {templates.clean(who, 40)} - {templates.clean(mail.subject, 60)}",
                 status="TENTATIVE")
         gw.call("reply_write", to=mail.from_addr, subject=mail.subject,
-                body=templates.confirm(who, mail.subject, chosen, minutes, self.cfg.owner_name),
+                body=(draft.get("reply_body")
+                      or templates.confirm(who, mail.subject, chosen, minutes, self.cfg.owner_name)),
                 in_reply_to=mail.message_id)
         self._followup(gw, mail, f"Tentatively booked {templates.when(chosen)} for {minutes} min. "
                                   "Confirm with the sender.")
         res.outcome, res.reason = Outcome.BOOKED, f"booked {chosen.start.isoformat()}"
 
-    def _invite(self, path, gw, res, mail) -> None:
+    def _invite(self, path, gw, res, mail, approval=None) -> None:
         rid = gw.ctx.run_id
         slot, summary, conflicts = check_invite("\n".join(mail.ics_parts), mail.visible_text)
         self.audit.append(rid, "validation", {"invite_conflicts": conflicts,
@@ -375,8 +405,10 @@ class Runner:
         who = mail.from_name or mail.from_addr
         gw.call("calendar_book", start_iso=slot.start.isoformat(), end_iso=slot.end.isoformat(),
                 summary=f"Invite: {templates.clean(summary or mail.subject, 80)}", status="TENTATIVE")
+        draft = (approval or {}).get("draft") or {}
         gw.call("reply_write", to=mail.from_addr, subject=mail.subject,
-                body=templates.invite_ack(who, mail.subject, slot, self.cfg.owner_name),
+                body=(draft.get("reply_body")
+                      or templates.invite_ack(who, mail.subject, slot, self.cfg.owner_name)),
                 in_reply_to=mail.message_id)
         self._followup(gw, mail, f"Invite held tentatively for {templates.when(slot)}.")
         res.outcome, res.reason = Outcome.BOOKED, "invite held tentatively"

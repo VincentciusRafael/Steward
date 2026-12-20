@@ -54,6 +54,21 @@ class ReviewActionIn(StrictModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
+class ReviewCommentIn(StrictModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class ReviewModifyIn(StrictModel):
+    note: str | None = Field(default=None, max_length=2000)
+    reply_body: str | None = Field(default=None, max_length=8000)
+    slot_start: datetime | None = None
+    slot_end: datetime | None = None
+
+
+class ReviewEscalateIn(StrictModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
 CalendarStatus = Literal["TENTATIVE", "CONFIRMED", "CANCELLED"]
 
 

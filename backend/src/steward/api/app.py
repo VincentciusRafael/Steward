@@ -20,8 +20,8 @@ from ..db.engine import database_kind
 from ..runtime import Runtime
 from .core import ApiError, get_rt
 from . import (routes_auth, routes_calendar, routes_dashboard, routes_inbox,
-               routes_internal, routes_jobs, routes_reviews, routes_runs,
-               routes_settings)
+               routes_integrations, routes_internal, routes_jobs, routes_reviews,
+               routes_runs, routes_settings)
 
 log = logging.getLogger("steward.api")
 
@@ -183,7 +183,8 @@ def create_app(runtime: Runtime | None = None, *, frontend_dist: str | Path | No
     for router in (
         routes_auth.router, routes_dashboard.router, routes_runs.router,
         routes_inbox.router, routes_reviews.router, routes_calendar.router,
-        routes_settings.router, routes_jobs.router, routes_internal.router,
+        routes_settings.router, routes_integrations.router, routes_jobs.router,
+        routes_internal.router,
     ):
         app.include_router(router, prefix="/api")
 

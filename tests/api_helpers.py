@@ -14,7 +14,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from fastapi.testclient import TestClient  # noqa: E402
-from steward.api import routes_auth  # noqa: E402
+from steward import throttle  # noqa: E402
 from steward.api.app import create_app  # noqa: E402
 from steward.config import Config  # noqa: E402
 from steward.runtime import Runtime  # noqa: E402
@@ -60,8 +60,6 @@ class ApiCase(unittest.TestCase):
     bootstrap_admin = True
 
     def setUp(self) -> None:
-        routes_auth._failures.clear()
-        self.addCleanup(routes_auth._failures.clear)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.home = Path(self._tmp.name)
@@ -71,6 +69,7 @@ class ApiCase(unittest.TestCase):
             overrides.setdefault("admin_password", "")
         self.cfg = make_config(self.home, **overrides)
         self.rt = Runtime(self.cfg, clock=lambda: REF, seed_demo=self.seed_demo)
+        throttle.clear_all(self.rt.db)
         self.addCleanup(self.rt.close)
         self.rt.bootstrap()
         self.app = create_app(self.rt)

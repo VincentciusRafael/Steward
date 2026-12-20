@@ -1,11 +1,14 @@
 import {
   AlertTriangle,
+  CalendarDays,
   Database,
   Info,
   KeyRound,
   Layers,
   Lock,
+  Mail,
   Pencil,
+  PlugZap,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -14,6 +17,7 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Trash2,
+  Unplug,
   UserPlus,
   Users as UsersIcon,
 } from 'lucide-react'
@@ -41,6 +45,8 @@ import { api, errorMessage } from '../lib/api'
 import { formatFullDate, formatRelative, titleCase } from '../lib/format'
 import { useAsync, useDocumentTitle } from '../lib/hooks'
 import type {
+  IntegrationProvider,
+  IntegrationsPayload,
   Role,
   SettingsPayload,
   SettingsValues,
@@ -92,7 +98,7 @@ const TIMEZONES = [
 ]
 
 type Draft = Record<string, string | boolean>
-type Tab = 'general' | 'environment' | 'users'
+type Tab = 'general' | 'integrations' | 'environment' | 'users'
 
 const SETTING_FIELDS: Array<{
   key: keyof SettingsValues
@@ -144,6 +150,7 @@ export default function Settings() {
   const navigate = useNavigate()
   const canEdit = can('settings')
   const canUsers = can('users')
+  const canIntegrations = can('integrations')
 
   const [tab, setTab] = useState<Tab>('general')
 
@@ -151,6 +158,10 @@ export default function Settings() {
   const users = useAsync<{ items: User[]; total: number }>(
     (signal) => (canUsers ? api.get('/api/users', { signal }) : Promise.resolve(EMPTY_USERS)),
     [canUsers],
+  )
+  const integrations = useAsync<IntegrationsPayload>(
+    (signal) => api.get('/api/integrations', { signal }),
+    [],
   )
 
   const data = settings.data
@@ -332,8 +343,78 @@ export default function Settings() {
     }
   }
 
+  // ------------------------------------------------------------ integrations
+  const [integrationBusy, setIntegrationBusy] = useState<string | null>(null)
+  const [disconnectTarget, setDisconnectTarget] = useState<IntegrationProvider | null>(null)
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const result = params.get('integration')
+    if (!result) return
+    const provider = params.get('provider') || 'provider'
+    if (result === 'connected') {
+      toast(`${provider} connected.`, 'success')
+      setTab('integrations')
+      integrations.reload()
+    } else if (result === 'error') {
+      const reason = params.get('reason')
+      toast(`Could not connect ${provider}${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}.`, 'error')
+      setTab('integrations')
+    }
+    navigate('/settings', { replace: true })
+    // Runs once for the OAuth redirect; reload/navigate are stable enough here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const connectProvider = async (provider: IntegrationProvider) => {
+    setIntegrationBusy(provider.provider)
+    try {
+      const res = await api.post<{ authorization_url: string }>(
+        `/api/integrations/${encodeURIComponent(provider.provider)}/connect?next=/settings`,
+      )
+      window.location.assign(res.authorization_url)
+    } catch (err) {
+      toast(errorMessage(err), 'error')
+      setIntegrationBusy(null)
+    }
+  }
+
+  const confirmDisconnect = async () => {
+    if (!disconnectTarget) return
+    const provider = disconnectTarget.provider
+    setIntegrationBusy(provider)
+    try {
+      const res = await api.post<{ disconnected: number }>(
+        `/api/integrations/${encodeURIComponent(provider)}/disconnect`,
+      )
+      toast(`Disconnected ${provider} (${res.disconnected} account${res.disconnected === 1 ? '' : 's'}).`, 'success')
+      setDisconnectTarget(null)
+      integrations.reload()
+    } catch (err) {
+      toast(errorMessage(err), 'error')
+    } finally {
+      setIntegrationBusy(null)
+    }
+  }
+
+  const syncMailbox = async () => {
+    setIntegrationBusy('sync')
+    try {
+      const res = await api.post<{ fetched: number; ingested: number; duplicates: number; failed?: number }>(
+        '/api/integrations/mail/sync',
+      )
+      const failed = res.failed ? `, ${res.failed} unreadable` : ''
+      toast(`Mailbox synced: ${res.ingested} new, ${res.duplicates} duplicate, ${res.fetched} fetched${failed}.`, 'success')
+    } catch (err) {
+      toast(errorMessage(err), 'error')
+    } finally {
+      setIntegrationBusy(null)
+    }
+  }
+
   const tabs = [
     { value: 'general', label: 'Workspace settings' },
+    { value: 'integrations', label: 'Integrations' },
     { value: 'environment', label: 'Environment' },
     ...(canUsers ? [{ value: 'users', label: 'Users', count: users.data?.total }] : []),
   ]
@@ -602,6 +683,149 @@ export default function Settings() {
               )}
             </Card>
           </form>
+        </>
+      )}
+
+      {tab === 'integrations' && (
+        <>
+          <InlineNotice tone="info" title="OAuth tokens are encrypted at rest">
+            Connecting a provider stores its access and refresh tokens encrypted (AES-GCM) in the
+            database. No token is ever sent to the browser. Mail pulled from a provider still goes
+            through sanitization, sender verification, the policy engine and human review.
+          </InlineNotice>
+          {integrations.error && (
+            <InlineNotice tone="warning" title="Could not refresh integrations">
+              {integrations.error}
+            </InlineNotice>
+          )}
+          {integrations.data?.error && (
+            <InlineNotice tone="warning" title="Provider configuration problem">
+              {integrations.data.error}
+            </InlineNotice>
+          )}
+          {!integrations.data && integrations.loading && (
+            <Card>
+              <Skeleton lines={5} />
+            </Card>
+          )}
+          {integrations.data && (
+            <>
+              <div className="env-grid">
+                {integrations.data.providers.map((provider) => (
+                  <Card key={provider.provider} className="env-card">
+                    <div className="env-card-head">
+                      <span className="card-icon"><PlugZap size={17} /></span>
+                      <h2 className="card-title">{provider.label}</h2>
+                    </div>
+                    <dl className="env-rows">
+                      <div className="env-row">
+                        <dt>OAuth client</dt>
+                        <dd>
+                          <Badge tone={provider.configured ? 'green' : 'amber'}>
+                            {provider.configured ? 'Configured' : 'Not configured'}
+                          </Badge>
+                        </dd>
+                      </div>
+                      <div className="env-row">
+                        <dt>Connection</dt>
+                        <dd>
+                          <Badge tone={provider.connected ? 'green' : 'slate'} dot>
+                            {provider.connected ? 'Connected' : 'Not connected'}
+                          </Badge>
+                        </dd>
+                      </div>
+                      {provider.accounts.map((account) => (
+                        <div key={account.id} className="env-row">
+                          <dt>{account.account_email || 'mailbox'}</dt>
+                          <dd>
+                            <Badge tone={account.status === 'connected' ? 'green' : 'red'}>
+                              {titleCase(account.status)}
+                            </Badge>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {provider.accounts.some((a) => a.last_error) && (
+                      <p className="card-footnote">
+                        {provider.accounts.find((a) => a.last_error)?.last_error}
+                      </p>
+                    )}
+                    <div className="inline-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={!canIntegrations || !provider.configured || integrationBusy !== null}
+                        onClick={() => void connectProvider(provider)}
+                        title={!provider.configured ? 'Set the OAuth client id/secret on the server first' : undefined}
+                      >
+                        {integrationBusy === provider.provider
+                          ? <RefreshCw size={14} className="spin" />
+                          : <PlugZap size={14} />}
+                        {provider.connected ? 'Reconnect' : 'Connect'}
+                      </button>
+                      {provider.accounts.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          disabled={!canIntegrations || integrationBusy !== null}
+                          onClick={() => setDisconnectTarget(provider)}
+                        >
+                          <Unplug size={14} /> Disconnect
+                        </button>
+                      )}
+                    </div>
+                    <p className="card-footnote">
+                      Callback URL: <code>{integrations.data?.redirect_uri}</code>
+                    </p>
+                  </Card>
+                ))}
+              </div>
+
+              <Card>
+                <CardHeader
+                  title="Active adapters"
+                  subtitle="Which provider the agent uses for incoming mail, replies and calendar availability."
+                  icon={Mail}
+                />
+                <dl className="env-rows">
+                  <div className="env-row">
+                    <dt>Mail provider</dt>
+                    <dd><Badge tone="blue">{integrations.data.mail_provider}</Badge></dd>
+                  </div>
+                  <div className="env-row">
+                    <dt>Calendar provider</dt>
+                    <dd><Badge tone="blue">{integrations.data.calendar_provider}</Badge></dd>
+                  </div>
+                  <div className="env-row">
+                    <dt>Token storage</dt>
+                    <dd>
+                      <Badge tone={integrations.data.token_storage === 'encrypted' ? 'green' : 'amber'}>
+                        {integrations.data.token_storage === 'encrypted' ? 'Encrypted' : 'Unconfigured'}
+                      </Badge>
+                    </dd>
+                  </div>
+                </dl>
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canIntegrations || integrationBusy !== null}
+                    onClick={() => void syncMailbox()}
+                  >
+                    {integrationBusy === 'sync'
+                      ? <RefreshCw size={14} className="spin" />
+                      : <CalendarDays size={14} />}
+                    Sync mailbox now
+                  </button>
+                </div>
+                <p className="card-footnote">
+                  Change the active providers with MAIL_PROVIDER and CALENDAR_PROVIDER in the server
+                  environment. Sync pulls new mail into the inbox queue; it never processes mail
+                  directly from the provider.
+                </p>
+              </Card>
+            </>
+          )}
         </>
       )}
 
@@ -890,6 +1114,23 @@ export default function Settings() {
         confirmLabel="Delete user"
         danger
         loading={userDeleting}
+      />
+
+      <ConfirmDialog
+        open={disconnectTarget !== null}
+        onClose={() => integrationBusy === null && setDisconnectTarget(null)}
+        onConfirm={() => void confirmDisconnect()}
+        title={`Disconnect ${disconnectTarget?.provider || ''}?`}
+        description={
+          <>
+            The stored OAuth tokens for <strong>{disconnectTarget?.label}</strong> will be deleted
+            (and revoked at the provider when supported). Mail and calendar access stops until you
+            reconnect. Existing inbox messages and runs are kept.
+          </>
+        }
+        confirmLabel="Disconnect"
+        danger
+        loading={integrationBusy !== null}
       />
     </div>
   )
