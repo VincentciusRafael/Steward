@@ -47,6 +47,7 @@ class AuthApiTests(ApiCase):
         self.assertEqual(cfg.json(), {
             "app_name": "Steward", "version": "0.2.0", "environment": "development",
             "requires_login": True, "demo_credentials": None,
+            "signup_enabled": False, "signup_role": None,
         })
         self.assertNotIn(ADMIN_PASSWORD, cfg.text)
 
@@ -60,6 +61,14 @@ class AuthApiTests(ApiCase):
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(missing.json()["error"]["code"], "not_found")
         self.assertEqual(missing.headers.get("cache-control"), "no-store")
+
+    def test_signup_disabled_by_default(self):
+        anon = self.new_client()
+        resp = self.post("/api/auth/signup", client=anon, json={
+            "email": "nobody@example.test", "password": "nobody-password-1"})
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["error"]["code"], "signup_disabled")
+        self.assertIsNone(anon.get("/api/auth/me").json().get("user"))
 
     def test_login_cookie_me_logout_and_audit(self):
         anon = self.new_client()
@@ -478,6 +487,73 @@ class SettingsApiTests(ApiCase):
 
         runs = self.get("/api/runs?limit=200").json()
         self.assertEqual(runs["total"], 3)
+
+
+class SignupApiTests(ApiCase):
+    cfg_overrides = {"signup_mode": "open", "signup_role": "viewer"}
+
+    def setUp(self) -> None:
+        routes_auth._signups.clear()
+        self.addCleanup(routes_auth._signups.clear)
+        super().setUp()
+
+    def test_signup_creates_account_and_session(self):
+        anon = self.new_client()
+        cfg = anon.get("/api/auth/config").json()
+        self.assertTrue(cfg["signup_enabled"])
+        self.assertEqual(cfg["signup_role"], "viewer")
+
+        created = self.post("/api/auth/signup", client=anon, json={
+            "email": "New.User@Example.test", "password": "new-user-password-1",
+            "name": "New User"})
+        self.assertEqual(created.status_code, 201, created.text)
+        data = created.json()
+        self.assertEqual(data["user"]["email"], "new.user@example.test")
+        self.assertEqual(data["user"]["name"], "New User")
+        self.assertEqual(data["user"]["role"], "viewer")
+        self.assertTrue(data["user"]["active"])
+        self.assertEqual(data["capabilities"], VIEWER_CAPS)
+        self.assertNotIn("new-user-password-1", created.text)
+        self.assertIn("steward_session=", created.headers.get("set-cookie", ""))
+
+        me = anon.get("/api/auth/me")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["user"]["email"], "new.user@example.test")
+
+        # A self-created viewer cannot manage users.
+        forbidden = self.post("/api/users", client=anon, json={
+            "email": "someone@example.test", "password": "someone-password-1"})
+        self.assertEqual(forbidden.status_code, 403)
+
+        # The audit trail records the sign-up without the password.
+        events = self.get("/api/audit?type=auth&limit=50").json()["items"]
+        signups = [e["data"] for e in events if e["data"].get("action") == "signup"]
+        self.assertEqual(signups[0]["email"], "new.user@example.test")
+        self.assertEqual(signups[0]["role"], "viewer")
+        self.assertNotIn("new-user-password-1", str(events))
+
+    def test_signup_rejects_duplicates_bad_input_and_role_escalation(self):
+        anon = self.new_client()
+        body = {"email": "dupe@example.test", "password": "dupe-password-1"}
+        self.assertEqual(self.post("/api/auth/signup", client=anon, json=body).status_code, 201)
+
+        dup = self.post("/api/auth/signup", client=self.new_client(), json=body)
+        self.assertEqual(dup.status_code, 409)
+        self.assertEqual(dup.json()["error"]["code"], "email_taken")
+
+        short = self.post("/api/auth/signup", client=self.new_client(), json={
+            "email": "short@example.test", "password": "short"})
+        self.assertEqual(short.status_code, 422)
+
+        bad_email = self.post("/api/auth/signup", client=self.new_client(), json={
+            "email": "not-an-email", "password": "long-enough-password"})
+        self.assertEqual(bad_email.status_code, 422)
+
+        # Requesting a role is rejected: sign-up only ever grants the configured role.
+        escalate = self.post("/api/auth/signup", client=self.new_client(), json={
+            "email": "admin-wannabe@example.test", "password": "wannabe-password-1",
+            "role": "admin"})
+        self.assertEqual(escalate.status_code, 422)
 
 
 if __name__ == "__main__":   # pragma: no cover

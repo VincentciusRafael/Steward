@@ -31,6 +31,8 @@ export interface AuthConfig {
   environment: string
   requires_login: boolean
   demo_credentials: { email: string; password: string } | null
+  signup_enabled: boolean
+  signup_role: Role | null
 }
 
 export interface LoginResponse {
@@ -329,6 +331,8 @@ export interface SettingsEnvironment {
   cron_configured: boolean
   ingest_configured: boolean
   admin_bootstrap_configured: boolean
+  signup_mode: string
+  signup_role: string
 }
 
 export interface SettingsPayload {

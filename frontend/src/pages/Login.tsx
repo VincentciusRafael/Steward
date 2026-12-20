@@ -20,13 +20,15 @@ import { useTheme } from '../lib/theme'
 import type { AuthConfig } from '../lib/types'
 
 export default function Login() {
-  useDocumentTitle('Sign in')
-  const { user, login } = useAuth()
+  const { user, login, signup } = useAuth()
   const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const location = useLocation()
+  const [mode, setMode] = useState<'login' | 'signup'>('login')
+  useDocumentTitle(mode === 'signup' ? 'Create account' : 'Sign in')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -56,7 +58,11 @@ export default function Login() {
     setError(null)
     setSubmitting(true)
     try {
-      await login(emailValue.trim(), passwordValue)
+      if (mode === 'signup') {
+        await signup(emailValue.trim(), passwordValue, name.trim() || undefined)
+      } else {
+        await login(emailValue.trim(), passwordValue)
+      }
       navigate(target, { replace: true })
     } catch (err) {
       setError(errorMessage(err))
@@ -71,7 +77,16 @@ export default function Login() {
       setError('Enter your email address and password.')
       return
     }
+    if (mode === 'signup' && password.length < 8) {
+      setError('Use a password with at least 8 characters.')
+      return
+    }
     void submit(email, password)
+  }
+
+  const switchMode = () => {
+    setMode((m) => (m === 'login' ? 'signup' : 'login'))
+    setError(null)
   }
 
   const useDemo = () => {
@@ -162,11 +177,17 @@ export default function Login() {
       <section className="login-panel">
         <div className="login-card">
           <div className="login-card-head">
-            <h2>Sign in</h2>
-            <p>Access your Steward workspace.</p>
+            <h2>{mode === 'signup' ? 'Create account' : 'Sign in'}</h2>
+            <p>
+              {mode === 'signup'
+                ? config?.signup_role
+                  ? `Create your own account with ${config.signup_role} access.`
+                  : 'Create your own account.'
+                : 'Access your Steward workspace.'}
+            </p>
           </div>
 
-          {config?.demo_credentials && (
+          {mode === 'login' && config?.demo_credentials && (
             <div className="demo-callout">
               <div className="demo-callout-head">
                 <KeyRound size={16} />
@@ -183,6 +204,20 @@ export default function Login() {
           )}
 
           <form onSubmit={onSubmit} className="login-form" noValidate>
+            {mode === 'signup' && (
+              <label className="field">
+                <span className="field-label">Display name (optional)</span>
+                <input
+                  type="text"
+                  className="input"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Your name"
+                  autoComplete="name"
+                  disabled={submitting}
+                />
+              </label>
+            )}
             <label className="field">
               <span className="field-label">Email address</span>
               <input
@@ -192,7 +227,7 @@ export default function Login() {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@company.com"
                 autoComplete="username"
-                autoFocus
+                autoFocus={mode === 'login'}
                 disabled={submitting}
               />
             </label>
@@ -204,8 +239,8 @@ export default function Login() {
                   className="input"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
+                  placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                   disabled={submitting}
                 />
                 <button
@@ -228,9 +263,17 @@ export default function Login() {
 
             <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={submitting}>
               {submitting ? <Loader2 size={17} className="spin" /> : null}
-              {submitting ? 'Signing in…' : 'Sign in to dashboard'}
+              {submitting
+                ? mode === 'signup' ? 'Creating account…' : 'Signing in…'
+                : mode === 'signup' ? 'Create account' : 'Sign in to dashboard'}
             </button>
           </form>
+
+          {config?.signup_enabled && (
+            <button type="button" className="login-switch" onClick={switchMode} disabled={submitting}>
+              {mode === 'signup' ? 'Already have an account? Sign in' : 'New here? Create an account'}
+            </button>
+          )}
 
           <div className="login-card-foot">
             <span>{config ? `Steward ${config.version} · ${config.environment}` : 'Steward Control'}</span>

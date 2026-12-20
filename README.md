@@ -161,6 +161,8 @@ See [.env.example](.env.example) for every variable and
 - `DATABASE_URL` — PostgreSQL URL in production (`postgresql://...` is upgraded to
   `postgresql+psycopg://`; `POSTGRES_URL` is a fallback); omitted locally for SQLite.
 - `STEWARD_ADMIN_EMAIL`, `STEWARD_ADMIN_PASSWORD` — first admin account (required in production).
+- `STEWARD_SIGNUP_MODE` (`closed` or `open`), `STEWARD_SIGNUP_ROLE` (`viewer` or
+  `operator`) — optional self-service account creation from the login page.
 - `SESSION_SECRET`, `CRON_SECRET`, `STEWARD_INGEST_SECRET` — recommended/required server secrets.
 - `LLM_PROVIDER` (`mock` or `anthropic`), `LLM_MODEL`, `ANTHROPIC_API_KEY`, plus the
   operational limits (`MAX_STEPS`, `RUN_TIMEOUT_SEC`, ...). Admins can override operational

@@ -121,6 +121,8 @@ The root `vercel.json` defines both services and the public routing:
 | `SESSION_TTL_SEC` | `604800` (7 days) | Session token/cookie lifetime |
 | `COOKIE_SECURE` | `true` in production | `Secure` attribute on the session cookie |
 | `STEWARD_DEMO_SEED` | `true` in development, `false` in production | Seed demo contacts/calendar/emails when the database is empty |
+| `STEWARD_SIGNUP_MODE` | `closed` | `open` adds a "Create account" form to the login page for self-service registration; `closed` keeps account creation admin-only |
+| `STEWARD_SIGNUP_ROLE` | `viewer` | Role granted to self-registered accounts: `viewer` or `operator` (never `admin`) |
 | `CRON_SECRET` | — | Required for `/api/internal/cron` (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`) and accepted by `/api/internal/queue` |
 | `STEWARD_INGEST_SECRET` | — | Required for `/api/internal/ingest`; accepted by `/api/internal/queue` |
 | `LLM_PROVIDER` | `mock` | `mock` or `anthropic`; can be overridden in Settings |

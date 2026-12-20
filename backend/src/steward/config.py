@@ -23,6 +23,12 @@ def _bool(name: str, default: bool) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes")
 
 
+def _choice(getenv, name: str, default: str, allowed: tuple[str, ...]) -> str:
+    """Read an enum-like env var, falling back to the default for unknown values."""
+    value = getenv(name, default).strip().lower()
+    return value if value in allowed else default
+
+
 def _default_database_url(home: Path) -> str:
     explicit = (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
                 or os.environ.get("POSTGRES_PRISMA_URL")
@@ -60,6 +66,8 @@ class Config:
     ingest_secret: str = field(default="", repr=False)
     admin_email: str = ""
     admin_password: str = field(default="", repr=False)
+    signup_mode: str = "closed"         # closed | open
+    signup_role: str = "viewer"         # viewer | operator
     steward_env: str = "development"
     session_ttl_sec: int = 60 * 60 * 24 * 7
     cookie_secure: bool = False
@@ -111,6 +119,8 @@ class Config:
             ingest_secret=e("STEWARD_INGEST_SECRET", ""),
             admin_email=e("STEWARD_ADMIN_EMAIL", "").strip().lower(),
             admin_password=e("STEWARD_ADMIN_PASSWORD", ""),
+            signup_mode=_choice(e, "STEWARD_SIGNUP_MODE", "closed", ("closed", "open")),
+            signup_role=_choice(e, "STEWARD_SIGNUP_ROLE", "viewer", ("viewer", "operator")),
             steward_env=steward_env,
             session_ttl_sec=int(e("SESSION_TTL_SEC", str(60 * 60 * 24 * 7))),
             cookie_secure=_bool("COOKIE_SECURE", steward_env == "production"),
@@ -139,6 +149,8 @@ class Config:
         return replace(self, **{k: v for k, v in changes.items() if k in allowed})
 
     # --- sandbox layout -------------------------------------------------
+    @property
+    def signup_enabled(self) -> bool: return self.signup_mode == "open"
     @property
     def sandbox(self) -> Path: return self.home / "sandbox"
     @property

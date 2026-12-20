@@ -44,6 +44,8 @@ def _settings_payload(rt: Runtime) -> dict:
             "cron_configured": bool(cfg.cron_secret),
             "ingest_configured": bool(cfg.ingest_secret),
             "admin_bootstrap_configured": bool(cfg.admin_email and cfg.admin_password),
+            "signup_mode": cfg.signup_mode,
+            "signup_role": cfg.signup_role,
         },
     }
 

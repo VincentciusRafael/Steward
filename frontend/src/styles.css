@@ -2140,6 +2140,25 @@ pre,
   margin-top: 4px;
 }
 
+.login-switch {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.login-switch:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .login-card-foot {
   display: flex;
   align-items: center;
