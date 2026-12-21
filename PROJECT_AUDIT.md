@@ -248,8 +248,10 @@ as the original snapshot.
 | Persistent throttling, SPF/DKIM/DMARC flags | **Done** (database throttle buckets, `mailauth.py`) |
 | Frontend tests + E2E | **Done** (Vitest component/unit tests, Playwright specs) |
 | Docker, Compose, CI | **Done** (`Dockerfile`, `docker-compose.yml`, GitHub Actions workflow) |
+| OpenAPI docs in production | **Done.** `/api/docs` and `/api/openapi.json` are only mounted when `STEWARD_ENV != production` (section 4, item 4) |
+| Per-IP login throttling | **Done.** A second persistent bucket limits password spraying across accounts from one address |
 | Monitoring/metrics | **Still limited** to structured logs, `/api/health`, queue stats and the audit chain. No external error tracker or metrics backend |
 | Live email/calendar/LLM verification | **Blocked** on real credentials/test accounts; never claimed as verified |
 
-Current automated baseline: backend `python -m unittest discover -s tests` → 194 tests OK;
+Current automated baseline: backend `python -m unittest discover -s tests` → 197 tests OK;
 frontend `npm run build` → TypeScript + Vite build OK; `npm test` → 26 Vitest tests OK.

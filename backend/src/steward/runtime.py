@@ -66,6 +66,13 @@ class Runtime:
         # Resolving this early keeps a stable signing secret across serverless instances,
         # and adds it to the redaction set so it can never leak into audit data.
         self.session_secret = resolve_session_secret(cfg, self.db)
+        if cfg.steward_env == "production" and not cfg.session_secret:
+            log.warning("SESSION_SECRET is not set: a generated signing secret is stored in "
+                        "the database. Set SESSION_SECRET in production so every instance "
+                        "shares it and a database leak cannot forge sessions.")
+        if cfg.steward_env == "production" and cfg.demo_seed:
+            log.warning("STEWARD_DEMO_SEED is enabled in production; demo data will be "
+                        "seeded into an empty workspace.")
         secrets = {v for v in (
             cfg.anthropic_api_key, cfg.session_secret, cfg.cron_secret, cfg.ingest_secret,
             cfg.admin_password, self.session_secret, cfg.google_client_secret,

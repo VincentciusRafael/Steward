@@ -52,8 +52,7 @@ def _require_secret(request: Request, configured: list[str], label: str) -> None
         raise ApiError(401, "unauthorized", "Invalid or missing secret.")
 
 
-@router.api_route("/cron", methods=["GET", "POST"])
-def cron(request: Request, rt: Runtime = Depends(get_rt)) -> dict:
+def _run_cron(request: Request, rt: Runtime) -> dict:
     _require_secret(request, [rt.cfg.cron_secret], "CRON_SECRET")
     # Pull new provider mail into the normal ingest pipeline first, then drain.
     mail_sync: dict
@@ -71,6 +70,18 @@ def cron(request: Request, rt: Runtime = Depends(get_rt)) -> dict:
         "stale_runs_failed": failed_stale,
         "time": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# GET (Vercel Cron) and POST (manual/queue callers) share one implementation but are
+# registered separately so each gets a distinct OpenAPI operation id.
+@router.get("/cron")
+def cron_get(request: Request, rt: Runtime = Depends(get_rt)) -> dict:
+    return _run_cron(request, rt)
+
+
+@router.post("/cron")
+def cron_post(request: Request, rt: Runtime = Depends(get_rt)) -> dict:
+    return _run_cron(request, rt)
 
 
 @router.post("/ingest")

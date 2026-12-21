@@ -13,7 +13,7 @@ test('guests are redirected to the login page', async ({ page }) => {
 test('an operator can sign in and open every page', async ({ page }) => {
   await page.goto('/login')
   await page.getByLabel('Email address').fill(EMAIL)
-  await page.getByLabel('Password').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/\/$/)
 

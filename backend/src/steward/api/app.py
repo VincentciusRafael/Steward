@@ -16,6 +16,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import __version__
+from ..config import Config
 from ..db.engine import database_kind
 from ..runtime import Runtime
 from .core import ApiError, get_rt
@@ -99,12 +100,17 @@ def _resolve_dist(app) -> Path | None:
 
 
 def create_app(runtime: Runtime | None = None, *, frontend_dist: str | Path | None = None) -> FastAPI:
+    # Interactive docs and the OpenAPI schema are handy in development but are an
+    # information-exposure surface in production, so they are only mounted outside it.
+    environment = (runtime.cfg.steward_env if runtime is not None
+                   else Config.load().steward_env)
+    expose_docs = environment != "production"
     app = FastAPI(
         title="Steward Control Dashboard",
         version=__version__,
-        docs_url="/api/docs",
+        docs_url="/api/docs" if expose_docs else None,
         redoc_url=None,
-        openapi_url="/api/openapi.json",
+        openapi_url="/api/openapi.json" if expose_docs else None,
     )
     app.state.runtime = runtime
     app.state.frontend_dist = str(frontend_dist) if frontend_dist is not None else None

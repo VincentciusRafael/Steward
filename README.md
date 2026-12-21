@@ -216,7 +216,8 @@ troubleshooting are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 python -m unittest discover -s tests          # original agent tests + dashboard/API/queue tests
 python tests/trap-pack/run_trap_pack.py --write-results
 cd frontend && npm run build && npm test      # TypeScript check, Vite build, Vitest component tests
-# optional browser E2E against a running stack (after `npx playwright install`):
+# optional browser E2E against a running stack (after `npx playwright install`,
+# or set E2E_CHANNEL=chrome/msedge to use an installed browser):
 #   cd frontend && npm run test:e2e
 ```
 

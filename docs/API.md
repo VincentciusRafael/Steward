@@ -1,9 +1,9 @@
 # Steward REST API
 
-Base URL: same origin under `/api`. Interactive OpenAPI docs are available at `/api/docs`
-and the schema at `/api/openapi.json`; protect these at the edge if you do not want the
-schema public. The internal endpoints are documented there too, though they require
-shared secrets.
+Base URL: same origin under `/api`. Outside production (`STEWARD_ENV != production`)
+interactive OpenAPI docs are available at `/api/docs` and the schema at
+`/api/openapi.json`; both are disabled in production. The internal endpoints are
+documented there too, though they require shared secrets.
 
 All responses are JSON unless serving the SPA or static assets. API responses include
 `Cache-Control: no-store` and standard security headers.

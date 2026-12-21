@@ -4,6 +4,8 @@ import { defineConfig, devices } from '@playwright/test'
 // (which serves the built SPA from frontend/dist) on :8000 with the demo workspace.
 // Point E2E_BASE_URL at an already-running deployment to skip the web server.
 const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:8000'
+// Optional: use an installed browser channel (chrome / msedge) instead of downloading one.
+const channel = process.env.E2E_CHANNEL || undefined
 
 export default defineConfig({
   testDir: './e2e',
@@ -16,7 +18,10 @@ export default defineConfig({
     baseURL,
     trace: 'on-first-retry',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [{
+    name: 'chromium',
+    use: { ...devices['Desktop Chrome'], ...(channel ? { channel } : {}) },
+  }],
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {

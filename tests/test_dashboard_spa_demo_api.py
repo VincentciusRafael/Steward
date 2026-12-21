@@ -163,6 +163,12 @@ class ProductionModeApiTests(ApiCase):
                        self.cfg.cron_secret, self.cfg.ingest_secret):
             self.assertNotIn(secret, anon.get("/api/health").text)
 
+        # Interactive docs and the OpenAPI schema are not exposed in production.
+        for path in ("/api/docs", "/api/openapi.json"):
+            resp = anon.get(path)
+            self.assertEqual(resp.status_code, 404, path)
+            self.assertEqual(resp.json()["error"]["code"], "not_found")
+
 
 class SpaHostingTests(unittest.TestCase):
     def setUp(self):
@@ -257,6 +263,12 @@ class SpaHostingTests(unittest.TestCase):
         traversal = self.client.get("/assets/..%2f..%2foutside.txt")
         self.assertNotEqual(traversal.status_code, 200)
         self.assertNotIn("OUTSIDE_SECRET", traversal.text)
+
+    def test_api_docs_available_outside_production(self):
+        self.assertEqual(self.client.get("/api/docs").status_code, 200)
+        schema = self.client.get("/api/openapi.json")
+        self.assertEqual(schema.status_code, 200)
+        self.assertIn("/api/health", schema.json()["paths"])
 
     def test_placeholder_when_frontend_bundle_is_missing(self):
         app = create_app(self.rt, frontend_dist=self.home / "no-such-dist")

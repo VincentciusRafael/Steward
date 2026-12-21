@@ -28,7 +28,7 @@ engine reject. Injection-phrase detection is telemetry, not the control.
 | Expiry | `SESSION_TTL_SEC` embedded as `exp` and checked on every request |
 | Revocation | Token carries a password-hash fingerprint (`pv`); a password change invalidates all sessions |
 | Disabled/deleted users | Rejected on the next request |
-| Login throttling | Per email+IP and per IP, persisted in the database with a lockout window (`throttle.py`), shared by all instances |
+| Login throttling | Per email+IP (8 failures / 5 min) and per IP across all accounts (20 failures / 5 min, to stop password spraying), persisted in the database with a lockout window (`throttle.py`), shared by all instances |
 | Timing | Unknown accounts still run a PBKDF2 hash so they are not obviously faster |
 
 The signing secret comes from `SESSION_SECRET`, or is generated once and stored in the
@@ -75,6 +75,8 @@ The last active admin cannot be demoted or deactivated.
   `Sec-Fetch-Site: cross-site` is rejected.
 - **Headers:** `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`,
   `Permissions-Policy`, `Cache-Control: no-store` on API responses, and a strict CSP on HTML.
+- **API surface:** interactive docs (`/api/docs`) and the OpenAPI schema
+  (`/api/openapi.json`) are only mounted outside production (`STEWARD_ENV != production`).
 - **Input validation:** Pydantic request models, bounded query parameters, and the strict LLM
   proposal schema.
 - **Internal endpoints:** `/api/internal/*` authenticate with `CRON_SECRET` or

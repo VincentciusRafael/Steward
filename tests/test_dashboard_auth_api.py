@@ -4,6 +4,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -13,6 +14,7 @@ from api_helpers import (ADMIN_EMAIL, ADMIN_PASSWORD, ANTHROPIC_KEY, CSRF_HEADER
 from test_dashboard_core import CRON_SECRET, INGEST_SECRET
 
 from steward import throttle
+from steward.api import routes_auth
 from steward.api.app import create_app
 from steward.runtime import Runtime
 
@@ -138,6 +140,25 @@ class AuthApiTests(ApiCase):
         self.assertGreaterEqual(int(blocked.headers["retry-after"]), 1)
         # Other accounts are unaffected by this key; clearing the window restores login.
         throttle.clear_all(self.rt.db)
+        self.login(self.new_client(), ADMIN_EMAIL, ADMIN_PASSWORD)
+
+    def test_login_throttling_per_ip_blocks_password_spraying(self):
+        # Distinct accounts from one address: only the per-IP bucket can stop this.
+        spray_ip = {"X-Forwarded-For": "203.0.113.9"}
+        with mock.patch.object(routes_auth, "_MAX_IP_FAILURES", 3):
+            for i in range(3):
+                r = self.post("/api/auth/login",
+                              json={"email": f"spray-{i}@example.test",
+                                    "password": "wrong-password"},
+                              headers=spray_ip)
+                self.assertEqual(r.status_code, 401, f"attempt {i}")
+            blocked = self.post("/api/auth/login",
+                                json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+                                headers=spray_ip)
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked.json()["error"]["code"], "too_many_attempts")
+            self.assertGreaterEqual(int(blocked.headers["retry-after"]), 1)
+        # Another client address can still sign in.
         self.login(self.new_client(), ADMIN_EMAIL, ADMIN_PASSWORD)
 
     def test_csrf_origin_and_sec_fetch_site_checks(self):

@@ -17,6 +17,9 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _WINDOW_SEC = 300
 _MAX_FAILURES = 8
 _LOCK_SEC = 900              # a locked key stays locked for 15 minutes
+# A second bucket per IP stops password spraying across many accounts from one host.
+_MAX_IP_FAILURES = 20
+_IP_LOCK_SEC = 900
 
 # Self-service sign-ups are throttled per IP (successful or not).
 _MAX_SIGNUPS = 5
@@ -94,14 +97,19 @@ def login(payload: LoginIn, request: Request, rt: Runtime = Depends(get_rt)) -> 
     ip = client_ip(request)
     key = _key(email, ip)
     wait = throttle.retry_after(rt.db, "login", key, limit=_MAX_FAILURES, window_sec=_WINDOW_SEC)
-    if wait is not None:
+    ip_wait = throttle.retry_after(rt.db, "login_ip", ip, limit=_MAX_IP_FAILURES,
+                                   window_sec=_WINDOW_SEC)
+    if wait is not None or ip_wait is not None:
+        retry_after = max(w for w in (wait, ip_wait) if w is not None)
         raise ApiError(429, "too_many_attempts",
                        "Too many failed sign-in attempts. Try again shortly.",
-                       headers={"Retry-After": str(wait)})
+                       headers={"Retry-After": str(retry_after)})
     user = auth.authenticate(rt.db, email, payload.password)
     if user is None:
         throttle.record_failure(rt.db, "login", key, limit=_MAX_FAILURES,
                                 window_sec=_WINDOW_SEC, lock_sec=_LOCK_SEC)
+        throttle.record_failure(rt.db, "login_ip", ip, limit=_MAX_IP_FAILURES,
+                                window_sec=_WINDOW_SEC, lock_sec=_IP_LOCK_SEC)
         raise ApiError(401, "invalid_credentials", "Incorrect email or password.")
     throttle.clear(rt.db, "login", key)
     token = auth.create_session_token(user, rt.session_secret, rt.cfg.session_ttl_sec)
