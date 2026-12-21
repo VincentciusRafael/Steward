@@ -17,7 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import __version__
 from ..config import Config
-from ..db.engine import database_kind
+from ..db.engine import database_kind, schema_status
 from ..runtime import Runtime
 from .core import ApiError, get_rt
 from . import (routes_auth, routes_calendar, routes_dashboard, routes_inbox,
@@ -64,6 +64,16 @@ def _error_response(status_code: int, code: str, message: str, path: str,
                         content={"error": {"code": code, "message": message}},
                         headers=headers)
     return _harden(resp, path)
+
+
+def _database_connected(rt: Runtime) -> bool:
+    try:
+        with rt.db.session() as s:
+            s.execute(text("SELECT 1"))
+        return True
+    except Exception:  # noqa: BLE001 - reported as readiness, never leaked
+        log.exception("health check: database is unavailable")
+        return False
 
 
 def _validation_details(exc: RequestValidationError) -> list[dict]:
@@ -174,17 +184,32 @@ def create_app(runtime: Runtime | None = None, *, frontend_dist: str | Path | No
 
     # ------------------------------------------------------------------- api
     @app.get("/api/health", tags=["health"])
-    def health(rt: Runtime = Depends(get_rt)) -> dict:
-        try:
-            with rt.db.session() as s:
-                s.execute(text("SELECT 1"))
-        except Exception:  # noqa: BLE001
-            raise ApiError(503, "database_unavailable", "Database is unavailable.") from None
-        return {
-            "ok": True, "status": "ok", "version": __version__,
-            "database": database_kind(rt.db), "environment": rt.cfg.steward_env,
+    def health(rt: Runtime = Depends(get_rt)) -> JSONResponse:
+        """Liveness + database readiness summary. Always 200 while the app answers."""
+        connected = _database_connected(rt)
+        schema = (schema_status(rt.db) if connected else
+                  {"current": False, "missing_tables": None, "missing_columns": None})
+        ready = connected and bool(schema["current"])
+        return JSONResponse({
+            "ok": ready, "status": "ok" if ready else "degraded",
+            "app": "steward", "backend": "available", "version": __version__,
+            "database": database_kind(rt.db), "database_connected": connected,
+            "schema": schema, "environment": rt.cfg.steward_env,
             "time": datetime.now(timezone.utc).isoformat(),
-        }
+        })
+
+    @app.get("/api/health/ready", tags=["health"])
+    def readiness(rt: Runtime = Depends(get_rt)) -> JSONResponse:
+        """Readiness probe: 200 only when the database is reachable and in sync."""
+        connected = _database_connected(rt)
+        schema = (schema_status(rt.db) if connected else
+                  {"current": False, "missing_tables": None, "missing_columns": None})
+        ready = connected and bool(schema["current"])
+        return JSONResponse({
+            "ok": ready, "status": "ready" if ready else "not_ready",
+            "database_connected": connected, "schema": schema,
+            "time": datetime.now(timezone.utc).isoformat(),
+        }, status_code=200 if ready else 503)
 
     for router in (
         routes_auth.router, routes_dashboard.router, routes_runs.router,

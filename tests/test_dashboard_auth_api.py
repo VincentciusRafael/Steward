@@ -65,6 +65,35 @@ class AuthApiTests(ApiCase):
         self.assertEqual(missing.json()["error"]["code"], "not_found")
         self.assertEqual(missing.headers.get("cache-control"), "no-store")
 
+    def test_health_distinguishes_liveness_from_readiness(self):
+        anon = self.new_client()
+        live = anon.get("/api/health")
+        self.assertEqual(live.status_code, 200)
+        body = live.json()
+        self.assertTrue(body["database_connected"])
+        self.assertTrue(body["schema"]["current"])
+        self.assertEqual(body["backend"], "available")
+        ready = anon.get("/api/health/ready")
+        self.assertEqual(ready.status_code, 200)
+        self.assertEqual(ready.json()["status"], "ready")
+
+        # Schema drift keeps the app responsive but marks it not ready.
+        from sqlalchemy import text
+        with self.rt.db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE review_items DROP COLUMN draft"))
+        try:
+            degraded = anon.get("/api/health")
+            self.assertEqual(degraded.status_code, 200)
+            self.assertFalse(degraded.json()["ok"])
+            self.assertEqual(degraded.json()["status"], "degraded")
+            self.assertFalse(degraded.json()["schema"]["current"])
+            not_ready = anon.get("/api/health/ready")
+            self.assertEqual(not_ready.status_code, 503)
+            self.assertFalse(not_ready.json()["ok"])
+        finally:
+            self.rt.db.sync_schema()
+        self.assertTrue(anon.get("/api/health/ready").json()["ok"])
+
     def test_signup_disabled_by_default(self):
         anon = self.new_client()
         resp = self.post("/api/auth/signup", client=anon, json={

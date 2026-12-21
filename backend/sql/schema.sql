@@ -9,6 +9,9 @@
 --
 -- Jalankan sekali pada database kosong. File ini tidak memakai
 -- "IF NOT EXISTS", sama seperti Base.metadata.create_all.
+-- Untuk database yang sudah ada: aplikasi otomatis menambahkan kolom/index
+-- yang hilang saat start (hanya additive, tidak menghapus data). Perubahan
+-- destruktif tetap lewat Alembic.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
@@ -210,10 +213,55 @@ CREATE TABLE review_items (
     resolution_run_id  VARCHAR(80),
     resolution_outcome VARCHAR(40)  NOT NULL,
     blob_url           TEXT,
+    draft              JSON,
     PRIMARY KEY (id)
 );
 CREATE INDEX ix_review_items_run_id ON review_items (run_id);
 CREATE INDEX ix_review_items_status ON review_items (status);
+
+CREATE TABLE review_actions (
+    id         VARCHAR(64)  NOT NULL,
+    review_id  VARCHAR(64)  NOT NULL,
+    action     VARCHAR(30)  NOT NULL,
+    actor      VARCHAR(200) NOT NULL,
+    note       TEXT         NOT NULL,
+    payload    JSON         NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY (review_id) REFERENCES review_items (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_review_actions_review_id      ON review_actions (review_id);
+CREATE INDEX ix_review_actions_review_created ON review_actions (review_id, created_at);
+
+CREATE TABLE oauth_credentials (
+    id                      VARCHAR(64)  NOT NULL,
+    provider                VARCHAR(40)  NOT NULL,
+    account_email           VARCHAR(300) NOT NULL,
+    encrypted_access_token  TEXT         NOT NULL,
+    encrypted_refresh_token TEXT         NOT NULL,
+    expires_at              TIMESTAMP WITH TIME ZONE,
+    scopes                  VARCHAR(1000) NOT NULL,
+    status                  VARCHAR(20)  NOT NULL,
+    last_error              VARCHAR(500) NOT NULL,
+    connected_by            VARCHAR(200) NOT NULL,
+    created_at              TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at              TIMESTAMP WITH TIME ZONE NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_oauth_provider_account UNIQUE (provider, account_email)
+);
+CREATE INDEX ix_oauth_credentials_provider        ON oauth_credentials (provider);
+CREATE INDEX ix_oauth_credentials_provider_status ON oauth_credentials (provider, status);
+
+CREATE TABLE throttle_buckets (
+    key          VARCHAR(400) NOT NULL,
+    kind         VARCHAR(40)  NOT NULL,
+    window_start TIMESTAMP WITH TIME ZONE NOT NULL,
+    count        INTEGER      NOT NULL,
+    locked_until TIMESTAMP WITH TIME ZONE,
+    updated_at   TIMESTAMP WITH TIME ZONE NOT NULL,
+    PRIMARY KEY (key, kind)
+);
+CREATE INDEX ix_throttle_buckets_locked_until ON throttle_buckets (locked_until);
 
 CREATE TABLE users (
     id            VARCHAR(64)  NOT NULL,

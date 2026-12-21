@@ -15,8 +15,8 @@ from steward import auth
 from steward.audit import GENESIS, AuditLog, _hash
 from steward.config import Config
 from steward.db.audit_db import DatabaseAuditLog
-from steward.db.engine import Database, database_kind, normalize_database_url
-from steward.db.models import AuditEvent, QueueJob
+from steward.db.engine import Database, database_kind, normalize_database_url, schema_status
+from steward.db.models import AuditEvent, QueueJob, ReviewItem, utcnow
 from steward.db.queue import (JobNotDue, STATUS_COMPLETED, STATUS_DEAD,
                               DatabaseJobQueue)
 from steward.db.state_db import DatabaseState
@@ -189,6 +189,28 @@ class DatabaseAndAuditTests(unittest.TestCase):
             row = s.get(AuditEvent, 2)
             row.data = {**(row.data or {}), "outcome": "tampered"}
         self.assertEqual(resumed.verify(), (False, 2, 2))
+
+    def test_additive_schema_drift_is_repaired_without_data_loss(self):
+        with self.db.write_lock, self.db.session() as s:
+            s.add(ReviewItem(id="r1", run_id="run-1", message_id="m1", file="a.eml",
+                             reason="needs review", status="pending", created_at=utcnow()))
+        self.assertTrue(schema_status(self.db)["current"])
+
+        # Simulate a database provisioned before ReviewItem.draft existed.
+        from sqlalchemy import text
+        with self.db.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE review_items DROP COLUMN draft"))
+        self.assertFalse(schema_status(self.db)["current"])
+        self.assertEqual(self.db.missing_schema()["missing_columns"],
+                         {"review_items": ["draft"]})
+
+        repair = self.db.sync_schema()
+        self.assertIn("review_items.draft", repair["added"])
+        self.assertTrue(schema_status(self.db)["current"])
+        with self.db.session() as s:
+            row = s.get(ReviewItem, "r1")
+            self.assertEqual(row.reason, "needs review")   # existing data preserved
+            self.assertIsNone(row.draft)
 
     def test_import_records_from_legacy_file_log(self):
         legacy_path = Path(self._tmp.name) / "audit.jsonl"

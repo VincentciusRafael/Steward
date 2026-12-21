@@ -50,7 +50,8 @@ Roles are ordered `viewer < operator < admin`. Login and `/api/auth/me` return
 
 | Method | Path | Role | Description |
 | --- | --- | --- | --- |
-| GET | `/api/health` | public | `{ok, status, version, database, environment, time}`; `503` if DB unreachable |
+| GET | `/api/health` | public | Liveness + readiness summary: `{ok, status: ok|degraded, app, backend, version, database, database_connected, schema: {current, missing_tables, missing_columns}, environment, time}`. Always `200` while the app answers; `ok` is false when the DB is unreachable or the schema is out of date |
+| GET | `/api/health/ready` | public | Readiness probe: `200 {ok: true, status: ready}` only when the database is reachable and the schema matches the ORM; `503` otherwise |
 | GET | `/api/auth/config` | public | App name, version, environment, and demo credentials only when the demo admin exists outside production |
 | POST | `/api/auth/login` | public | Body `{email, password}` → `{user, capabilities}` + session cookie. Throttled per email+IP (8 failures / 5 min → `429`) |
 | POST | `/api/auth/logout` | optional | Clears the session cookie |

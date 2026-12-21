@@ -215,7 +215,9 @@ returns `503`. Each tick:
 - **No Redis / external queue broker** is required: `queue_jobs` in PostgreSQL is the
   source of truth and Vercel Queues/Workflows only deliver job IDs.
 - **Schema migrations:** new installations get their tables from `create_all` at startup.
-  Existing databases are upgraded with Alembic (`backend/migrations`):
+  On every boot Steward also repairs *additive* drift (missing columns and indexes) on
+  existing tables without touching data; destructive or type-changing migrations still
+  require Alembic (`backend/migrations`):
 
   ```bash
   cd backend
@@ -238,5 +240,6 @@ returns `503`. Each tick:
 | Settings are read-only | Only `admin` can change settings or manage users |
 | Jobs stay `pending` on Vercel | Check `QUEUE_MODE=vercel`, Vercel Queues/Workflows enabled, `STEWARD_QUEUE_TOPIC=steward-jobs`, subscriber deployment, and cron/tick publishing |
 | `503 not_configured` from internal endpoints | Set `CRON_SECRET` and/or `STEWARD_INGEST_SECRET` |
-| Health returns `503 database_unavailable` | Verify `DATABASE_URL`, TLS/`sslmode`, and that the database accepts connections from Vercel |
+| `/api/health` shows `ok: false` / `/api/health/ready` returns `503` | Check `database_connected` and `schema.current`. If the DB is unreachable, verify `DATABASE_URL`, TLS/`sslmode`, and that it accepts connections from Vercel. If the schema is stale, redeploy (startup repairs missing columns additively) or run `alembic upgrade head` |
+| Dashboard view shows `Internal server error` after a model change | The database predates a column (`create_all` never alters existing tables). Startup now adds missing columns/indexes automatically; check the backend log for `schema drift` lines. For destructive changes run Alembic |
 | No admin account in production | Set `STEWARD_ADMIN_EMAIL` + `STEWARD_ADMIN_PASSWORD` and redeploy (only used while the users table is empty) |

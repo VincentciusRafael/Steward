@@ -28,8 +28,10 @@ def _count(s, model, *conds) -> int:
 
 
 def _summarize_event(row: AuditEvent) -> str:
-    d = row.data or {}
-    t = row.type
+    # Legacy/imported audit rows may not carry a JSON object; never let the
+    # overview fail because one event has an unexpected shape.
+    d = row.data if isinstance(row.data, dict) else {}
+    t = row.type or ""
     if t == "run_start":
         return f"Started run on {d.get('file', 'message')}"
     if t == "run_end":
